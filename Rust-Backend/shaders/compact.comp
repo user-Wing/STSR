@@ -1,0 +1,344 @@
+#version 460
+#ifdef STREAM
+#extension GL_EXT_control_flow_attributes : require
+#endif
+#if BITS == 16
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#define S float16_t
+#else
+#define S float
+#endif
+#ifdef YUV
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#define IO uint16_t
+#else
+#define IO float
+#endif
+#ifdef MATRIX
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#endif
+
+// HWC 特征，周围一圈零填充。外部为 FP32 CHW 或 16 位存储的 YUV444。
+#ifdef CONV
+#if BITS == 16
+#define V4 f16vec4
+#else
+#define V4 vec4
+#endif
+layout(std430,binding=0) readonly buffer X {V4 x[];};
+layout(std430,binding=1) readonly buffer W {V4 w[];};
+layout(std430,binding=2) writeonly buffer Y {V4 y[];};
+#else
+layout(std430,binding=0) readonly buffer X {S x[];};
+layout(std430,binding=1) readonly buffer W {S w[];};
+layout(std430,binding=2) writeonly buffer Y {S y[];};
+#endif
+layout(std430,binding=3) readonly buffer P {float p[];};
+layout(std430,binding=4) readonly buffer InputFrame {IO src[];};
+#ifdef STREAM
+layout(std430,binding=4) readonly buffer RifeFrame {float imageData[];};
+#endif
+#if defined(STREAM) && defined(TAIL)
+#if FMT==2
+layout(std430,binding=5) writeonly buffer OutputFrame {uvec4 dst[];};
+#else
+layout(std430,binding=5) writeonly buffer OutputFrame {uint dst[];};
+#endif
+#else
+layout(std430,binding=5) writeonly buffer OutputFrame {IO dst[];};
+#endif
+layout(push_constant) uniform Plan {
+    uint width, height, channels, layer, last, nativeScale, scale, clipInput;
+};
+
+vec3 rgb(ivec2 at) {
+    if (any(lessThan(at,ivec2(0))) || any(greaterThanEqual(at,ivec2(width,height)))) return vec3(0);
+    uint j = at.y*width+at.x, size=width*height;
+#ifdef STREAM
+    if ((clipInput & 2u) != 0u) {
+        uint pitch=(width+63u)&~63u, plane=pitch*((height+63u)&~63u);
+        uint i=at.y*pitch+at.x;
+        vec3 f=vec3(imageData[i],imageData[i+plane],imageData[i+plane*2]);
+        return (clipInput&1u)==1u ? clamp(f,0.,1.) : f;
+    }
+#endif
+    vec3 value = vec3(src[j],src[j+size],src[j+size*2]);
+#ifdef YUV
+    vec3 z=(value-vec3(4096.,32768.,32768.))/vec3(56064.,57344.,57344.);
+    value=vec3(z.x+1.5748*z.z,z.x-.18732427*z.y-.46812427*z.z,z.x+1.8556*z.y);
+#endif
+    return (clipInput & 1u)==1u ? clamp(value,0.,1.) : value;
+}
+
+#ifdef STREAM
+#define channels CH
+#define UNROLL [[unroll]]
+#else
+#define UNROLL
+#endif
+#if defined(HEAD)
+#ifdef STREAM
+#define VECTORS (CH/4)
+#else
+#define VECTORS 4
+#endif
+layout(local_size_x=16,local_size_y=VECTORS) in;
+shared vec3 patchRgb[54];
+void main() {
+    uint t=gl_LocalInvocationIndex, row=gl_WorkGroupID.y;
+    uint col=gl_WorkGroupID.x*16+t/VECTORS, stride=width+2;
+    uint c=gl_WorkGroupID.z*16+(t%VECTORS)*4;
+    if(t<54) patchRgb[t]=rgb(ivec2(gl_WorkGroupID.x*16+t%18,row+t/18)-ivec2(1));
+    barrier();
+    if(col>=width) return;
+    uint param=layer*32*channels+c;
+    vec4 v=vec4(p[param],p[param+1],p[param+2],p[param+3]);
+    UNROLL for(uint k=0;k<9;k++) {
+        vec3 a=patchRgb[gl_LocalInvocationIndex/VECTORS+k%3+18*(k/3)];
+        UNROLL for(uint i=0;i<3;i++){
+            float b=a[i];
+            uint idx=((layer*9+k)*channels+i)*channels+c;
+            v+=b*vec4(w[idx],w[idx+1],w[idx+2],w[idx+3]);
+        }
+    }
+    uint offset=((row+1)*stride+col+1)*channels+c;
+    for(uint i=0;i<4;i++) {
+        float z=v[i];
+        if(layer!=last && z<0.) z*=p[param+16*channels+i];
+        y[offset+i]=S(z);
+    }
+}
+#elif defined(CONV)
+// 普通计算核。64 个线程共享 32 像素 × 16 输入与 16 输入 × 32 输出，每线程累加 4×4。
+layout(local_size_x=8,local_size_y=8) in;
+shared vec4 pixels[128];
+shared vec4 coeff[128];
+void main(){
+    uint t=gl_LocalInvocationIndex, stride=width+2;
+    uint first=gl_WorkGroupID.x*32, row=gl_WorkGroupID.y, group=gl_WorkGroupID.z*32;
+    uint outC=group+gl_LocalInvocationID.x*4, x0=gl_LocalInvocationID.y*4;
+    uint pitch=channels/4, param=layer*32*channels+outC;
+    vec4 bias=vec4(0.);
+    if(outC<channels) bias=vec4(p[param],p[param+1],p[param+2],p[param+3]);
+    vec4 acc[4]=vec4[4](bias,bias,bias,bias);
+    for(uint k=0;k<9;k++) for(uint ic=0;ic<channels;ic+=16){
+        for(uint j=t;j<128;j+=64){
+            uint col=first+j/4;
+            uint at=(row+k/3)*stride+col+k%3;
+            pixels[j]=col<width?vec4(x[at*pitch+ic/4+j%4]):vec4(0.);
+            uint off=((layer*9+k)*channels+ic+j/8)*pitch+outC/4;
+            coeff[j]=outC<channels?vec4(w[off]):vec4(0.);
+        }
+        barrier();
+        for(uint q=0;q<4;q++){
+            vec4 a[4];
+            for(uint i=0;i<4;i++) a[i]=pixels[(x0+i)*4+q];
+            for(uint j=0;j<4;j++){
+                vec4 b=coeff[(q*4+j)*8+gl_LocalInvocationID.x];
+                for(uint i=0;i<4;i++) acc[i]+=a[i][j]*b;
+            }
+        }
+        barrier();
+    }
+    if(outC>=channels) return;
+    uint off=param+16*channels;
+    vec4 slope=vec4(p[off],p[off+1],p[off+2],p[off+3]);
+    for(uint i=0;i<4;i++){
+        uint col=first+x0+i;
+        if(col>=width) return;
+        vec4 z=acc[i];
+        if(layer!=last) z=max(z,vec4(0.))+min(z,vec4(0.))*slope;
+        y[((row+1)*stride+col+1)*pitch+outC/4]=V4(z);
+    }
+}
+#elif defined(MATRIX)
+#ifdef WIDE
+#define ROWS 1
+#define GROUPS 4
+
+#else
+#if defined(STREAM) && !defined(VERTICAL)
+#define ROWS 4
+#else
+#define ROWS 2
+#endif
+#ifdef LAST
+#define GROUPS 1
+#else
+#define GROUPS 2
+#endif
+
+#endif
+// 每个子组处理相邻 16 个位置及 16、32 或 64 个输出通道，宽度不能整除时由普通核处理。
+layout(local_size_x=32) in;
+#define A coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseA>
+#define B coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseB>
+#define D coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+#define H coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+void main(){
+    uint stride=width+2, base=gl_WorkGroupID.y*ROWS*stride+gl_WorkGroupID.x*16;
+    uint outCh=gl_WorkGroupID.z*(GROUPS*16);
+    D acc[ROWS][GROUPS];
+    UNROLL for(int r=0;r<ROWS;r++) UNROLL for(int j=0;j<GROUPS;j++) acc[r][j]=D(0.);
+#ifdef VERTICAL
+    UNROLL for(uint dx=0;dx<3;dx++) UNROLL for(uint i=0;i<channels;i+=16){
+        A a[ROWS+2];
+        UNROLL for (uint r=0;r<ROWS+2;r++)
+            coopMatLoad(a[r],x,(base+r*stride+dx)*channels+i,channels,gl_CooperativeMatrixLayoutRowMajor);
+        UNROLL for (uint dy=0;dy<3;dy++) UNROLL for(uint j=0;j<GROUPS;j++) {
+            B b;
+            coopMatLoad(b,w,((layer*9+3*dy+dx)*channels+i)*channels+outCh+j*16,channels,gl_CooperativeMatrixLayoutRowMajor);
+            UNROLL for(uint r=0;r<ROWS;r++) acc[r][j]=coopMatMulAdd(a[r+dy],b,acc[r][j]);
+        }
+    }
+#else
+    UNROLL for(uint k=0;k<9;k++) UNROLL for(uint i=0;i<channels;i+=16){
+        B b[GROUPS];
+        UNROLL for(uint j=0;j<GROUPS;j++)
+            coopMatLoad(b[j],w,((layer*9+k)*channels+i)*channels+outCh+j*16,channels,gl_CooperativeMatrixLayoutRowMajor);
+        UNROLL for(uint r=0;r<ROWS;r++) {
+            A a;
+            coopMatLoad(a,x,(base+(k/3+r)*stride+k%3)*channels+i,channels,gl_CooperativeMatrixLayoutRowMajor);
+            UNROLL for(int j=0;j<GROUPS;j++) acc[r][j]=coopMatMulAdd(a,b[j],acc[r][j]);
+        }
+    }
+#endif
+    UNROLL for(uint j=0;j<GROUPS;j++) {
+        D bias,slope;
+        uint c=outCh+j*16;
+        coopMatLoad(bias,p,layer*32*channels+c,channels,gl_CooperativeMatrixLayoutRowMajor);
+        coopMatLoad(slope,p,(layer*32+16)*channels+c,channels,gl_CooperativeMatrixLayoutRowMajor);
+        UNROLL for(uint r=0;r<ROWS;r++) {
+            D v=acc[r][j]+bias;
+            if(layer!=last) for(int i=0;i<v.length();i++) v[i]=max(v[i],0.)+min(v[i],0.)*slope[i];
+            coopMatStore(H(v),y,(base+(r+1)*stride+1)*channels+c,channels,gl_CooperativeMatrixLayoutRowMajor);
+        }
+    }
+}
+#elif defined(STREAM)
+layout(local_size_x=16,local_size_y=4) in;
+#if CH==64
+shared vec3 block[66*18];
+#endif
+vec3 code(vec3 v) {
+#if FMT==0
+    uint peak=clipInput>>16;
+    if(peak!=0u){
+        // 与 hdr.rs 的 CPU 通路一致，在量化前完成逆色调映射。
+        vec3 lin=pow(clamp(v,0.,1.),vec3(2.4));
+        float k=max(0.,2.*dot(lin,vec3(.2126,.7152,.0722))-1.);
+        float gain=203.+(float(peak)-203.)*k*k;
+        vec3 wide=vec3(dot(lin,vec3(.627404,.329283,.043313)),
+                       dot(lin,vec3(.069097,.919540,.011363)),
+                       dot(lin,vec3(.016391,.088013,.895596)));
+        vec3 p=pow(wide*(gain/10000.),vec3(2610./16384.));
+        vec3 pq=pow((3424./4096.+(2413./128.)*p)/(1.+(2392./128.)*p),vec3(2523./32.));
+        float y=dot(pq,vec3(.2627,.678,.0593));
+        return vec3(16.+219.*y,128.+(224./1.8814)*(pq.b-y),128.+(224./1.4746)*(pq.r-y));
+    }
+#endif
+    float l=dot(v,vec3(.2126,.7152,.0722));
+    return vec3(16.+219.*l,128.+(224./1.8556)*(v.b-l),128.+(224./1.5748)*(v.r-l));
+}
+uint pair(vec2 v,float mul){
+    uvec2 q=uvec2(roundEven(clamp(v*mul,0.,256.*mul-1.)));
+    return q.x|(q.y<<16);
+}
+void main(){
+    uvec2 pos=gl_GlobalInvocationID.xy;
+    vec3 v[4];
+#if CH==32
+    uint at=((pos.y+1)*(width+2)+pos.x+1)*32;
+    vec3 a=rgb(ivec2(pos));
+    [[unroll]] for(uint i=0;i<4;i++)
+        v[i]=code(a+vec3(x[at+i],x[at+i+4],x[at+i+8]));
+#else
+    if (nativeScale == 2) {
+        // Native-2 models already emit a 2x2 pixel-shuffle grid. Do not apply
+        // the native-4 shared-memory 4->2 resize path.
+        uint at=((pos.y+1)*(width+2)+pos.x+1)*64;
+        vec3 a=rgb(ivec2(pos));
+        [[unroll]] for(uint i=0;i<4;i++)
+            v[i]=code(a+vec3(x[at+i],x[at+i+4],x[at+i+8]));
+    } else {
+    // 在共享内存重排 4× 结果及四周一像素，直接插值至 2×。
+    for(uint i=gl_LocalInvocationIndex;i<66*18;i+=64){
+        ivec2 t=ivec2(gl_WorkGroupID.xy*uvec2(64,16))+ivec2(i%66,i/66)-1;
+        uvec2 q=uvec2(clamp(t,ivec2(0),ivec2(4*width-1,4*height-1)));
+        uint at=((q.y/4+1)*(width+2)+q.x/4+1)*64+q.y%4*4+q.x%4;
+        block[i]=rgb(ivec2(q/4))+vec3(x[at],x[at+16],x[at+32]);
+    }
+    barrier();
+    const vec4 taps=vec4(-3.,19.,19.,-3.)/32.;
+    [[unroll]] for(uint k=0;k<4;k++){
+        uint base=(gl_LocalInvocationID.y*4+k/2*2)*66+gl_LocalInvocationID.x*4+k%2*2;
+        vec3 c=vec3(0.);
+        [[unroll]] for(int i=0;i<4;i++) [[unroll]] for(int j=0;j<4;j++)
+            c+=block[base+i*66+j]*(taps[i]*taps[j]);
+        v[k]=code(c);
+    }
+    }
+#endif
+    uint index=2*pos.y*width+pos.x, plane=2*width*height;
+#if FMT==2
+    [[unroll]] for(uint i=0;i<2;i++){
+        vec3 a=v[2*i], b=v[2*i+1];
+        dst[index+i*width]=uvec4(pair(a.yx,16.),pair(vec2(a.z,255.9375),16.),
+            pair(b.yx,16.),pair(vec2(b.z,255.9375),16.))<<4;
+    }
+#elif FMT==1
+    dst[index]=pair(vec2(v[0].x,v[1].x),4.)<<6;
+    dst[index+width]=pair(vec2(v[2].x,v[3].x),4.)<<6;
+    dst[plane+pos.y*width+pos.x]=pair((v[0]+v[1]+v[2]+v[3]).yz*.25,4.)<<6;
+#else
+    float mul=float(1u<<(((clipInput>>8)&255u)-8u));
+    [[unroll]] for(uint i=0;i<2;i++){
+        uint off=index+i*width;
+        vec3 a=v[2*i], b=v[2*i+1];
+        dst[off]=pair(vec2(a.x,b.x),mul);
+        dst[off+plane]=pair(vec2(a.y,b.y),mul);
+        dst[off+plane*2]=pair(vec2(a.z,b.z),mul);
+    }
+#endif
+}
+#else
+layout(local_size_x=16,local_size_y=8) in;
+vec3 recover(ivec2 xy){
+    xy=clamp(xy,ivec2(0),ivec2(width,height)*int(nativeScale)-1);
+    uvec2 q=uvec2(xy)/nativeScale, sub=uvec2(xy)%nativeScale;
+    uint at=((q.y+1)*(width+2)+q.x+1)*channels+sub.y*nativeScale+sub.x;
+    uint step=nativeScale*nativeScale;
+    return rgb(ivec2(q))+vec3(x[at],x[at+step],x[at+step*2]);
+}
+// 与 PyTorch interpolate(bicubic, align_corners=False) 一致的中心坐标及三次核。
+float cubic(float t){
+    t=abs(t);
+    return t<1.?((1.25*t-2.25)*t*t+1.):(((-.75*t+3.75)*t-6.)*t+3.);
+}
+void main(){
+    uvec2 pos=gl_GlobalInvocationID.xy;
+    uvec2 size=uvec2(width,height)*scale;
+    if(any(greaterThanEqual(pos,size))) return;
+    vec3 v=vec3(0.);
+    if(nativeScale==scale) v=recover(ivec2(pos));
+    else {
+        vec2 uv=(vec2(pos)+.5)*float(nativeScale)/float(scale)-.5;
+        ivec2 base=ivec2(floor(uv));
+        vec2 f=fract(uv);
+        for(int i=-1;i<=2;i++) for(int j=-1;j<=2;j++)
+            v+=recover(base+ivec2(i,j))*cubic(f.x-float(i))*cubic(f.y-float(j));
+    }
+    uint at=pos.y*size.x+pos.x;
+#ifdef YUV
+    float l=dot(v,vec3(.2126,.7152,.0722));
+    vec3 code=vec3(16.+219.*l,128.+(224./1.8556)*(v.b-l),128.+(224./1.5748)*(v.r-l));
+    float mul=float(1u<<((clipInput>>8)-8u));
+    for(uint c=0;c<3;c++) dst[at+c*size.x*size.y]=uint16_t(roundEven(clamp(code[c]*mul,0.,256.*mul-1.)));
+#else
+    for(uint c=0;c<3;c++) dst[at+c*size.x*size.y]=v[c];
+#endif
+}
+#endif

@@ -1,0 +1,10 @@
+Vulkan device: AMD Radeon 780M Graphics
+Sparse texture engine: AMD WIDE64 FP16/32, 1920×1080 → 3840×2160, 18px halo, full model 18 layers
+STSR stream pipeline: window=24 frames=1200 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+Vulkan RIFE device: AMD Radeon 780M Graphics family=0 storage16=true fp16=true
+RIFE reuse: source=601 output=1200 pairs=600 cut=5 anchor=6 full_reuse=285 rife_pairs=310 patches=323 work_ratio=0.0568 elapsed=30.613s fps=39.20
+RIFE combo shared reuse hints: output=1200 orig=605 full=285 recompute=310 luma_remaps_skipped=285
+STSR window warp backend: gpu=69 cpu=0
+STSR writer identity-reuse frames: 14
+STSR stream summary: frames=1200 windows=50 window_frames=24 reuse_hit=99.023% compute_frames=400 warp_frames=69 anchors=9 rects=855 physical_work=1.584% e2e=37.141s fps=32.466 process=36.961s engine_init=0.177s decode=30.721s planner_total=3.050s planner_over_wall=0.08251 first_plan_latency=1.317s exposed_preprocess_fraction=0.03563 first_window=24 assemble=4.461s warp=0.556s write=1.212s

@@ -1,0 +1,16 @@
+{
+  "source_frames": 1440,
+  "output_frames": 2880,
+  "output_fps": 48,
+  "seek": 4424,
+  "baseline": "full-frame RIFE 4.26 Heavy (no reuse) 1080p24->1080p48 Y4M 444p16, then full-frame MoeSR-50K (no reuse) 2160p48 P010 10-bit",
+  "rife": {
+    "skipped": true,
+    "bytes": 35831825350
+  },
+  "moe": {
+    "rc": 0,
+    "seconds": 440.371,
+    "bytes": 71663616000
+  }
+}

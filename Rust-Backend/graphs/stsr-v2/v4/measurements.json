@@ -1,0 +1,152 @@
+{
+  "date": "2026-12-29",
+  "machine": "Ryzen 7 7840HS / Radeon 780M / 31 GB RAM / Windows x64 / rustc 1.101.0",
+  "clip": "C:\\Private\\ffmpeg-native\\deps-full\\AV2\\SVT-AV2-Media\\Original-MKV\\1080p-2D.mkv",
+  "clip_frames": 383,
+  "model": "RealESR AnimeVideoV3 Compact pack sha256 2b9ab1ca55ad91f6b838ecff83860943bcd50253223317beedb177610bbf3ff6",
+  "scope": "backend chain only: hardware decode -> sparse RealESR/reuse -> P010 -> pipe/NUL or temporary verification P010; no AV1 or lossy encoder",
+  "plan_version": 8,
+  "input_fingerprint": "v9: size + SHA256 of 1 MiB at head/middle/tail; model still full SHA256",
+  "preprocessing_fixed": {
+    "command": "--stsr --stsr-plan-only (defaults threshold 28), wall measured around process",
+    "wall_seconds_runs": [2.807, 2.766],
+    "build_plan_seconds_runs": [2.649, 2.613],
+    "profile_last_run_seconds": {
+      "hash": 0.004,
+      "decode_luma_hardware_gray10_full_range": 1.843,
+      "cuts_and_coarse_concurrent": 0.120,
+      "keyframes_overlapped": 0.0,
+      "adj_psnr_8_threads": 0.060,
+      "ecc_affine_16_chunk_threads": 0.396,
+      "causal_frames": 0.190,
+      "groups_other": 0.001,
+      "total": 2.613
+    },
+    "hardware_decode": "-hwaccel d3d11va, format=gray10le, full-range limited->full 10-bit scaling matching previous full-range semantics without an 8-bit gray step",
+    "ecc": "full coarse-grid sampling, 10 Gauss-Newton iterations, 16 contiguous frame chunks; per-frame independent parallelization replaced by frame-chunk parallel chains because 900x16 thread spawns dominated"
+  },
+  "quality_vs_nonreuse_baseline": {
+    "baseline": "P010 3840x2160 from the same model without STSR; 9,530,265,600 bytes; generated and compared then deleted",
+    "default_threshold_28": {
+      "file": "quality_t28.json/csv",
+      "overall_psnr_db": 33.960685,
+      "mean_frame_psnr_db": 35.664866,
+      "min_frame_psnr_db": 30.487566,
+      "frames_below_30db": 0,
+      "mean_ssim_y": 0.969649,
+      "min_ssim_y": 0.945035
+    },
+    "threshold_30": {
+      "file": "quality_t30.json/csv",
+      "overall_psnr_db": 35.572065,
+      "mean_frame_psnr_db": 37.285037,
+      "min_frame_psnr_db": 30.487566,
+      "frames_below_30db": 0,
+      "mean_ssim_y": 0.977268,
+      "min_ssim_y": 0.945035
+    }
+  },
+  "final_plan_t28": {
+    "file": "plan_t28.json",
+    "version": 8,
+    "frames": 383,
+    "reuse_hit_rate": 0.9730596654095348,
+    "dirty_leaf_fraction": 0.0269,
+    "physical_work_fraction": 0.049729233149598685,
+    "physical_full_frame_equivalents": 19.05,
+    "compute_frames": 85,
+    "full_reuse_frames": 298,
+    "warp_frames": 91,
+    "anchor_frames": 5,
+    "compute_rects": 689
+  },
+  "stage2_preloaded_plan_nul_t28": {
+    "file": "stage2_t28_nul.json",
+    "processing_seconds": 13.1368335,
+    "stage2_fps": 29.15466653360568,
+    "relative_to_full_frame_nonreuse_1_562fps": 18.66,
+    "gpu_wait_seconds": 11.4254393,
+    "affine_warp_cpu_seconds": 2.9041868,
+    "assembler_copy_seconds": 4.6527768,
+    "decode_thread_seconds": 10.013,
+    "write_nul_seconds": 0.5929,
+    "engine_init_seconds": 0.385,
+    "physical_work_fraction": 0.049729233149598685
+  },
+  "stage2_threshold_30": {
+    "file": "stage2_t30_nul.json",
+    "processing_seconds": 14.4601772,
+    "stage2_fps": 26.486535725163865,
+    "gpu_wait_seconds": 12.681901,
+    "physical_work_fraction": 0.05474160300422267,
+    "compute_frames": 118,
+    "reuse_hit_rate": 0.9709035231924701
+  },
+  "windowed_online_pipeline": {
+    "flag": "--stsr-stream-window 48",
+    "hierarchy": "one hardware decoder -> decoder thread extracts 10-bit full-range luma into planner thread -> per-window independent plan -> GPU sparse RealESR/reuse/main -> P010 writer; bounded channels overlap decode, planning, GPU and write",
+    "independent_window": "first frame of every local shot segment is a full compute anchor; causal tiles never cross window boundaries; warp anchors are window-local",
+    "fixed_clip_48frames": {
+      "file": "window48_fixed.json",
+      "quality_file": "window48_quality.json",
+      "processing_seconds": 5.8418126,
+      "processing_fps": 8.217,
+      "preprocess_seconds": 0.2077174,
+      "first_plan_latency_seconds": 0.9269235,
+      "exposed_preprocess_fraction": 0.1586705,
+      "overall_psnr_db": 37.353165,
+      "mean_frame_psnr_db": 41.08798,
+      "min_frame_psnr_db": 34.350932,
+      "frames_below_30db": 0
+    },
+    "vcb_liz_to_aoi_tori_1080p10bit": {
+      "path": "F:\\Media\\4K电影+电视剧\\！VCB-Backup\\[Airota&VCB-Studio] Liz to Aoi Tori [Ma10p_1080p]\\[Airota&VCB-Studio] Liz to Aoi Tori [Ma10p_1080p][x265_flac].mkv",
+      "codec": "HEVC Main10, yuv420p10le, 1920x1080, 24000/1001 fps, 129624 frames, 5406.411 s",
+      "runs": [
+        {"frames": 300, "windows": 7, "processing_seconds": 12.688315, "processing_fps": 23.643801, "preprocess_worker_seconds": 1.8942098, "preprocess_fraction_of_pipeline": 0.1492877, "first_plan_latency_seconds": 0.7972642, "exposed_preprocess_fraction": 0.0628345, "reuse_hit_rate": 0.96, "physical_work_fraction": 0.04, "compute_frames": 12, "warp_frames": 241, "anchors": 12, "file": "vcb300_stream48.json"},
+        {"frames": 900, "windows": 19, "processing_seconds": 35.9550802, "processing_fps": 25.031233, "preprocess_worker_seconds": 3.9914246, "preprocess_fraction_of_pipeline": 0.1110114, "first_plan_latency_seconds": 0.7627844, "exposed_preprocess_fraction": 0.0212149, "reuse_hit_rate": 0.9625155, "physical_work_fraction": 0.0498832, "compute_frames": 204, "warp_frames": 299, "anchors": 28, "file": "vcb900_stream48.json"},
+        {"frames": 1800, "windows": 38, "processing_seconds": 83.4052405, "processing_fps": 21.581378, "preprocess_worker_seconds": 6.6149499, "preprocess_fraction_of_pipeline": 0.079311, "first_plan_latency_seconds": 0.7507947, "exposed_preprocess_fraction": 0.0090018, "reuse_hit_rate": 0.9582419, "physical_work_fraction": 0.0643005, "compute_frames": 613, "warp_frames": 299, "anchors": 58, "file": "vcb1800_stream48.json"}
+      ],
+      "full_movie_extrapolation_not_measured": {
+        "basis": "1800-frame throughput 21.58 fps and constant first-window lookahead 0.75 s",
+        "estimated_processing_seconds": 6001,
+        "estimated_exposed_preprocess_fraction": 0.000125,
+        "estimated_planner_worker_seconds_overlapped": 476,
+        "note": "Extrapolation only; a full 129624-frame RealESR P010 run was not performed."
+      }
+    }
+  },
+  "svt_av2_source_study": {
+    "local_source": "C:\\Private\\ffmpeg-native\\deps-full\\AV2\\SVT-AV2-Local",
+    "commit": "bae0329 Archive the R278 inter prediction experiment (tail budget and DRL)",
+    "files_read": [
+      "Source/Lib/Encoder/motion_estimation.c",
+      "Source/Lib/Encoder/motion_estimation.h",
+      "Source/Lib/Encoder/rd_frame.c (refine_halfpel, quarter_mv_sad, hierarchical motion, partition leaf logic)",
+      "Source/Lib/Prediction/inter_prediction.c (half/quarter/eighth interpolation and SAD entry points)",
+      "Source/Lib/Common/block_geometry.c (partition boundary/plan traversal)"
+    ],
+    "observations": [
+      "quarter-resolution luma is a 4x4 box average; hierarchical motion searches coarse candidates then refines in full resolution only when coarse displacement is significant",
+      "bounded SAD early termination and exact candidate shortlist tie-breaking",
+      "half-pel 8-neighbor ring, then quarter-pel ring quick coarse candidate seed with finalist replay through three-plane distortion plus rate rather than luma SAD alone",
+      "temporal motion predictor scaled by reference distance and seeded projection",
+      "bounded partition tree with reuse of integer leaf/motion seeds and up to four 16x16 leaves per 64x64 region"
+    ],
+    "applied_here": [
+      "bounded work / RDO-style threshold tradeoff: default threshold 24 -> 28 dB; raised mean PSNR from 32.57 to 35.66 dB and eliminated frames below 30 dB, at cost of stage2 33.9 -> 29.2 fps",
+      "reconfirmed two-level coarse SAD candidate then exact full-resolution block MSE, mixed hierarchical tile merge and patch launch cost",
+      "affine warp remains the subpixel mechanism for drifting shots; causal leaf reuse remains integer-pel in this round"
+    ],
+    "not_ported": [
+      "per-leaf fractional-pel motion compensation for causal tiles (would require warped P010 tile reconstruction on CPU/GPU; CPU full-frame bilinear is already ~2.9 s)",
+      "rate-distortion codec decisions, transform/quantization, switchable filter search"
+    ]
+  },
+  "gpu_execution_status": {
+    "on_gpu": ["D3D11VA HEVC/hardware decode", "RealESR sparse 18-layer inference and block scheduling via Vulkan compute"],
+    "on_cpu": ["planning luma read/full-range conversion", "cut detection, adjacent PSNR, coarse sampling, ECC affine, integer motion search, block decisions", "P010 affine warp and causal tile copy/assembly"],
+    "migration_note": "No new Vulkan planner kernels were completed; earlier GPU affine warp trial was reverted and is not claimed. The windowed pipeline overlaps CPU planning with GPU inference rather than moving it onto Vulkan."
+  },
+  "cleanup": "D:\\stsr_eval with ref/hw10/t30/t28/window48 P010 files was removed; only small JSON/CSV/plans remain."
+}

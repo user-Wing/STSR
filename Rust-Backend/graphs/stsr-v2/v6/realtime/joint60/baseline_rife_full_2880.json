@@ -1,0 +1,28 @@
+{
+  "cut_pairs": 11,
+  "depth": 16,
+  "fast420": true,
+  "height": 1080,
+  "input": "F:\\Media\\4K电影+电视剧\\！VCB-Backup\\[Airota&VCB-Studio] Liz to Aoi Tori [Ma10p_1080p]\\[Airota&VCB-Studio] Liz to Aoi Tori [Ma10p_1080p][x265_flac].mkv",
+  "mode": "native_vulkan_rife_full_frame",
+  "model": "C:\\PortableSoft\\FFmpegFreeUI ReadyToRun x64\\plugin\\videoenhancer\\models\\Frame-Interpolation\\RIFE\\rife4.26.heavy.pkl",
+  "output_fps": 9.017402411574086,
+  "output_frames": 2880,
+  "pairs": 1440,
+  "rife_calls": 1429,
+  "source_frames": 1441,
+  "times": {
+    "analysis_ms": 450.4240999999995,
+    "decode_ms": 9248.98549999998,
+    "extract_ms": 27841.244600000027,
+    "merge_ms": 0.0,
+    "open_ms": 198.364,
+    "output_ms": 10642.939599999985,
+    "paste_ms": 17490.000200000024,
+    "rife_ms": 250787.84850000028,
+    "total_ms": 319382.4417
+  },
+  "vk": true,
+  "wall_secs": 319.3824417,
+  "width": 1920
+}

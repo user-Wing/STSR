@@ -1,0 +1,2117 @@
+{
+  "round": "v6",
+  "status": "partial",
+  "decision_criteria_rev4": {
+    "psnr": "全局样本加权总体 PSNR（GPU PSNR 的 overall_psnr_db）；逐帧算术平均仅作辅助，不再作判据",
+    "target": "Liz 上全局总体 PSNR ≥50 dB 且 VMAFx V1 ≥95；在该质量区间持续优化速度并推向50×，不再要求算术平均55 dB",
+    "shader": "相对着色器自身优化前基线测改进，目标20×以上且总体PSNR50/VMAFx95；待进一步完成",
+    "hybrid": "混合必须快于对应单着色器并尽量多让高复用RealESR承担质量，当前tail原型仅作机制/质量验证"
+  },
+  "source": {
+    "title": "Liz to Aoi Tori [Ma10p_1080p][x265_flac]",
+    "sample": "seek4424s, 1440 frames, 1920x1080 -> 3840x2160 P010 10-bit",
+    "decode": "software",
+    "model": "realesr-animevideov3.pth",
+    "hdr": false
+  },
+  "quality_t48": {
+    "config": {
+      "window_frames": 188,
+      "first_window": 47,
+      "threshold": 48,
+      "refresh_psnr": 0,
+      "no_dc": false,
+      "render_file_secs": 327.37
+    },
+    "gpu_psnr": {
+      "overall_db": 54.190107148420495,
+      "mean_frame_db": 55.07505116836673,
+      "min_frame_db": 51.415646542111126,
+      "frames_below_40db": 0
+    },
+    "vmafx": {
+      "model": "vmaf_v1.0.16_1d5h_2160.json",
+      "mean": 98.648192,
+      "harmonic_mean": 98.615896,
+      "min": 92.146128,
+      "below40": 0,
+      "below60": 0
+    },
+    "evidence": [
+      "t48_gpu_psnr.json",
+      "t48_vmafx_v1_4k_1d5h.json"
+    ]
+  },
+  "speed_t18": {
+    "config": {
+      "window_frames": 188,
+      "first_window": 47,
+      "threshold": 18,
+      "refresh_psnr": 0,
+      "no_dc": true,
+      "decode": "software"
+    },
+    "decoder_ownership_optimization": "read_yuv_owned transfers the decoded frame buffer instead of a 12 MiB memcpy per frame",
+    "stable_wall_samples_secs": [
+      18.147,
+      18.168,
+      18.474,
+      18.499,
+      18.494,
+      18.807
+    ],
+    "median_wall_secs": 18.484,
+    "median_external_speedup_vs_937_17": 50.7,
+    "external_speedup_range_vs_937_17": [
+      49.83,
+      51.64
+    ],
+    "median_processing_secs": 18.4909302,
+    "median_backend_speedup": 50.68,
+    "gpu_psnr": {
+      "overall_db": 40.6108572,
+      "mean_frame_db": 47.4238125,
+      "min_frame_db": 31.8399535,
+      "frames_below_40db": 341
+    },
+    "caveat": "One cold first run after a 35.8 GB reference write was 24.165 s; six warmed steady runs listed above span 18.147–18.807 s. External median is over 50x; slow tail is 49.83x. PSNR below 40 on 341 frames, so this is speed endpoint not quality acceptance.",
+    "processing_secs": 18.6020475,
+    "wall_secs": 18.810803,
+    "baseline_secs": 937.17,
+    "measured_baseline_secs": 940.0414740999695,
+    "backend_speedup_vs_937_17": 50.38,
+    "backend_speedup_vs_940_04": 50.52,
+    "external_speedup_vs_937_17": 49.83,
+    "physical_work_fraction": 0.014171751757544582,
+    "evidence": [
+      "t18_gpu_psnr.json",
+      "t18_nul_repeat.json",
+      "t18_nul_cross_guard.json",
+      "q4424_owned_t18_0.json",
+      "q4424_owned_t18_1.json",
+      "q4424_owned_t18_2.json"
+    ],
+    "note": "Original v6 run 50.38x backend; ownership decoder raises median to 50.70x external / 50.68x backend. Separate from T48 quality configuration."
+  },
+  "quality_t44": {
+    "gpu_psnr": {
+      "overall_db": 53.311885958791606,
+      "mean_frame_db": 54.199067380979734,
+      "min_frame_db": 49.76146277590841,
+      "frames_below_40db": 0
+    },
+    "nul_wall_secs": 42.564,
+    "external_speedup": 22.0184,
+    "evidence": [
+      "t44_gpu_psnr.json",
+      "t44_nul_repeat.json",
+      "quiet4424_t44_nul.json"
+    ]
+  },
+  "other_models": {
+    "animejanai_v3": {
+      "source_pth": "AnimeJaNai-V3-2x-HD-Sharp1-Compact-430K.pth",
+      "pack_sha256": "da7f0fd8bfd0c9741bf48ae17175da000e34ac5838ae01a160f434139c83c2cc",
+      "layout": "18 layers, 64 channels, native 2x -> 2x",
+      "baseline_120f_fps": 1.571,
+      "stsr_t18_wall_secs": 19.3,
+      "stsr_t18_processing_secs": 18.99,
+      "physical_work_fraction": 0.0142,
+      "passed_50x": false
+    },
+    "openproteus": {
+      "source_pth": "OpenProteus-Compact-i2-2x-70K.pth",
+      "pack_sha256": "3a59402862e6f8a1c32a9f8c2a63e4bf65b80b8b5a38252fac7969ad664246a7",
+      "layout": "18 layers, 64 channels, native 2x -> 2x",
+      "baseline_120f_fps": 1.525,
+      "stsr_t18_wall_secs": 19.2,
+      "stsr_t18_processing_secs": 18.91,
+      "physical_work_fraction": 0.0142,
+      "passed_50x": false
+    },
+    "waifu2x": {
+      "result": "not tested",
+      "reason": "Only Param-Bin NCNN models were found; no PTH waifu2x weights were present and NCNN was excluded by request"
+    }
+  },
+  "shader_max_speed": {
+    "moesr_50k_glsl": {
+      "frames": 240,
+      "steady_fps": 16.0,
+      "realtime_24fps": false
+    },
+    "anime4k_mode_a_auto_vsrhlsl": {
+      "frames": 120,
+      "steady_fps": 21.65,
+      "realtime_24fps": false
+    },
+    "anime4k_mode_a_forced_vsrhlsl": {
+      "frames": 120,
+      "steady_fps": 22.2,
+      "realtime_24fps": false
+    },
+    "anime4k_mode_a_plain_hlsl": {
+      "frames": 120,
+      "steady_fps": 15.61,
+      "realtime_24fps": false
+    },
+    "anime4k_v4_a_plus_a": {
+      "frames": 120,
+      "steady_fps": 13.34,
+      "realtime_24fps": false
+    }
+  },
+  "realtime_hybrids": {
+    "status": "integrated prototype working; opt-in --stsr-hybrid-shader with D3D11 HLSL/VSRHLSL renderer in STSR window orchestrator; skips selected RealESR GPU frames, reads planar YUV, boxes chroma and packs P010. Default off. Not a paced 24Hz player and not full cadence/jitter acceptance.",
+    "domain": "Liz seek120 high-motion; 188-frame render domain for PSNR/VMAFx against per-frame RealESR baseline; 720-frame NUL run for throughput",
+    "pure_realesr_188": {
+      "wall_secs": 16.384,
+      "e2e_fps": 11.5278,
+      "coverage": 1.0,
+      "psnr_mean": 48.5741,
+      "psnr_overall": 44.8363,
+      "psnr_min": 39.0376,
+      "below40": 8,
+      "vmaf_v1_mean": 88.440276,
+      "vmaf_harmonic": 86.954151,
+      "vmaf_min": 55.468289,
+      "vmaf_below60": 7
+    },
+    "anime4k_a": {
+      "shader": "anime4k-mode-a.hlsl",
+      "early_fallback_s32_188": {
+        "hybrid_frames": 1,
+        "coverage": 0.9947,
+        "psnr_mean": 45.2965,
+        "psnr_overall": 39.5121,
+        "psnr_min": 35.671,
+        "below40": 72,
+        "verdict": "quality contaminated downstream causal tiles; rejected"
+      },
+      "tail_fallback_188": {
+        "hybrid_frames": 2,
+        "coverage": 0.9894,
+        "shader_secs": 0.4388,
+        "psnr_mean": 48.4642,
+        "psnr_overall": 44.5608,
+        "psnr_min": 35.9026,
+        "below40": 10,
+        "vmaf_v1_mean": 88.40469,
+        "vmaf_harmonic": 86.918954,
+        "vmaf_min": 55.468289,
+        "vmaf_below60": 7
+      },
+      "tail_fallback_720": {
+        "wall_secs": 27.082,
+        "e2e_fps": 26.5856,
+        "processing_fps": 28.1105,
+        "hybrid_frames": 5,
+        "coverage": 0.9931,
+        "shader_secs": 1.2201,
+        "frames": 720
+      },
+      "steady_throughput_pass_24": true,
+      "note": "720f aggregate e2e26.59fps with 99.31% RealESR-scheduled coverage and 0.69% Anime4K tail fallback. 188f e2e13.30fps is startup-limited and is not a 24fps pass. No per-frame cadence capture."
+    },
+    "moesr_50k": {
+      "shader": "moesr-50k.hlsl.vsrhlsl",
+      "early_fallback_s32_188": {
+        "hybrid_frames": 1,
+        "coverage": 0.9947,
+        "psnr_mean": 45.193,
+        "psnr_overall": 39.2689,
+        "psnr_min": 35.3541,
+        "below40": 72,
+        "verdict": "quality contaminated downstream causal tiles; rejected"
+      },
+      "tail_fallback_188": {
+        "hybrid_frames": 2,
+        "coverage": 0.9894,
+        "shader_secs": 0.4816,
+        "psnr_mean": 48.4586,
+        "psnr_overall": 44.525,
+        "psnr_min": 35.5637,
+        "below40": 10,
+        "vmaf_v1_mean": 88.346297,
+        "vmaf_harmonic": 86.851561,
+        "vmaf_min": 55.468289,
+        "vmaf_below60": 7
+      },
+      "tail_fallback_720": {
+        "wall_secs": 22.597,
+        "e2e_fps": 31.8627,
+        "processing_fps": 32.3941,
+        "hybrid_frames": 5,
+        "coverage": 0.9931,
+        "shader_secs": 1.139,
+        "frames": 720
+      },
+      "steady_throughput_pass_24": true,
+      "partial_fallback_720": {
+        "hybrid_frames": 167,
+        "coverage": 0.768,
+        "note": "integrated partial policy ran but did not meet the 24fps aggregate target; tail policy is the passing prototype"
+      }
+    },
+    "caveat": "Pure RealESR on this seek120 T28 720f window already exceeds 24fps aggregate (~35fps) at 100% coverage, so hybrid fallback is not needed for that throughput endpoint. Tail hybrid deliberately replaces the last non-warp frame of each window, yielding near-100% RealESR coverage and 24fps+ aggregate throughput. Stable wall-clock frame pacing and full-film all-window runtime are still unverified."
+  },
+  "p0": {
+    "similarity_decomposition": "implemented: scale=sqrt(|det|), angle, anisotropy from closed-form 2x2 singular values",
+    "similarity_gate": "implemented: anisotropy < 0.02 and scale != 1 selects anchor_similarity_warp, sharing existing GPU bicubic warp",
+    "integer_2x_branch": "implemented: gate snaps half-scale integer-shift affine, GPU shader mode cubic=2 and CPU fallback replicate 2x2 luma/chroma blocks with zero extra inference; unit tests plus isolated GPU run on 360f synthetic zoom",
+    "integer_2x_isolated_metrics": {
+      "fixture": "360-frame synthetic continuous zoom, range-mismatched FFV1 fixture",
+      "gpu_vs_cpu_psnr_db": 120.0,
+      "integer2_vs_bicubic_psnr_db": 35.4470708,
+      "integer2_vs_full_model_psnr_db": 25.1834867,
+      "bicubic_vs_full_model_psnr_db": 24.8442592,
+      "note": "Full-model reference mismatch is dominated by fixture range conversion/normalization; absolute PSNR is not a real-footage quality acceptance. Automatic ECC-selected gate did not fire on this fixture (refined tx≈-1.25, ty≈-0.48), so branch was isolated with an exact patched plan. Unit tests cover automatic gate and CPU mapping."
+    },
+    "affine_warp_fix": "GPU shader now maps each of four output luma pixels independently; previous sx+1/sy+1 neighbor shortcut was incorrect for scaled/integer mappings. CPU/GPU integer2 outputs now exactly agree (120 dB capped).",
+    "ecc_changes": "Gauss-Newton iterations 10→30; gated photometric translation refinement near half-scale",
+    "coarse_multi_angle_scale_or_log_polar": "not implemented as exhaustive search; only near-half-scale photometric translation refinement added",
+    "cross_reference": "round2 --stsr-cross-reference is a backward future-reference DAG: last frame is root; every earlier frame picks a future reference by subsampled coarse-luma signature (default top1, lookahead256), per-frame per-block causal planner runs in parallel, and edges strictly increase frame index including non-root references. Window writer preassembles future-DAG shots in reverse and emits in presentation order. On synthetic panback30 (96f single window96, T28) compute_frames95→48, physical24.0%→12.75%, external render wall19.51→12.10s, DAG mean PSNR33.70 vs causal32.09 against full model. Real seek4424 T36/T44, seek120 T28, seek3400 T28 tests showed no wall/speed gain (slightly worse or unchanged), because ordinary motion stays inside causal block search; cross mode remains opt-in. DAG is Pareto-positive only on synthetic high-amplitude return fixture so far."
+  },
+  "pacing_round5_stabilized": {
+    "change": "--stsr-prebuffer-secs plus out channel capacity4 when pacing enabled lets producer run ahead before paced delivery begins.",
+    "domain": "Liz seek120 720f T28, window188/first47, --stsr-pace-fps 23.976023976 --stsr-prebuffer-secs 12",
+    "pure": {
+      "frames": 720,
+      "deadline_misses": 0,
+      "max_lateness_ms": 0.0,
+      "max_interval_ms": 43.379,
+      "p99_interval_ms": 41.7641,
+      "delivery_span_secs": 29.9883,
+      "prebuffer_start_latency_secs": 12.066,
+      "e2e_secs": 42.309
+    },
+    "anime_tail": {
+      "frames": 720,
+      "hybrid_frames": 5,
+      "coverage": 0.9930556,
+      "deadline_misses": 0,
+      "max_lateness_ms": 0.0,
+      "max_interval_ms": 43.3185,
+      "p99_interval_ms": 41.9646,
+      "delivery_span_secs": 29.9883,
+      "start_latency_secs": 12.166,
+      "e2e_secs": 42.422
+    },
+    "moesr_tail": {
+      "frames": 720,
+      "hybrid_frames": 5,
+      "coverage": 0.9930556,
+      "deadline_misses": 0,
+      "max_lateness_ms": 0.0,
+      "max_interval_ms": 42.3421,
+      "p99_interval_ms": 41.9925,
+      "delivery_span_secs": 29.9883,
+      "start_latency_secs": 12.155,
+      "e2e_secs": 42.396
+    },
+    "verdict": "With 12s producer head-start all three configs deliver720 frames with zero missed deadlines, max delivery interval≈42–43ms around41.67ms target, span29.988s. This is cadence-stable output after startup on this 30s window, NOT end-to-end latency or whole-film validation. Startup≈12.1s is excluded from playback span and disclosed. Five-second prebuffer still had163 misses/5.6s max interval for pure, so12s is the tested safe value."
+  },
+  "cross_window_reuse_round7": {
+    "cli": "--stsr-cross-window",
+    "mechanism": "Decoder passes previous window's last luma to planner; planner prepends it and lets the next window's first causal frame reuse previous reconstructed frame through normal block planner; writer keeps prev_final across FinishedWindow messages instead of resetting every window.",
+    "native2_animejanai_T35_full1440": {
+      "wall_secs": 23.369,
+      "processing_secs": 22.5637,
+      "compute_frames": 321,
+      "compute_pixels": 36032512,
+      "anchor_frames": 12,
+      "physical_work_fraction": 0.0206,
+      "reuse_hit_rate": 0.9879,
+      "base_without_xwin": {
+        "wall_secs": 28.175,
+        "compute_pixels": 52600832,
+        "anchor_frames": 20,
+        "physical_work_fraction": 0.02612
+      },
+      "change": "compute pixels -31.5%, wall -4.806s (~17.1% faster), estimated speedup about39.5× versus per-frame native2 reference rate; still below50×"
+    },
+    "quality_188f": {
+      "wall_secs": 6.35,
+      "overall_psnr": 51.01304,
+      "mean_psnr": 52.36348,
+      "min_psnr": 48.09261,
+      "below40": 0,
+      "vmaf_v1_mean": 95.223463,
+      "vmaf_harmonic": 95.138385,
+      "vmaf_min": 89.437345,
+      "below60": 0,
+      "baseline_without_xwin": {
+        "overall_psnr": 51.16065,
+        "vmaf_mean": 95.40448,
+        "wall_secs": 7.255
+      },
+      "verdict": "passes global overall PSNR≥50 and VMAFx V1≥95 on188f; small quality cost -0.148dB overall/-0.181 VMAF mean for ~12.5% shorter188 wall and ~17% shorter1440 wall"
+    }
+  },
+  "shader_own_baselines_round8": {
+    "domain": "Liz seek4424 first120f, depth10 scale2 FP16, same CLI no P010, stdout NUL; D3D11 raw versus packaged VS-Renderer",
+    "moesr_raw_hlsl": {
+      "passes": 54,
+      "wall_secs": 20.8457,
+      "fps": 5.7566,
+      "steady_fps": 5.81
+    },
+    "moesr_packaged_vsrhlsl": {
+      "passes": 54,
+      "wall_secs": 16.5482,
+      "fps": 7.2516,
+      "steady_fps": 7.31,
+      "ratio_vs_raw": 1.2596
+    },
+    "anime4k_raw_hlsl_plain": {
+      "passes": 40,
+      "wall_secs": 6.5531,
+      "fps": 18.3118,
+      "steady_fps": 18.72
+    },
+    "anime4k_packaged_auto": {
+      "passes": 37,
+      "wall_secs": 5.5175,
+      "fps": 21.749,
+      "steady_fps": 22.29,
+      "ratio_vs_raw_plain": 1.1877
+    },
+    "anime4k_packaged_explicit": {
+      "passes": 37,
+      "wall_secs": 5.5192,
+      "fps": 21.7424,
+      "steady_fps": 22.3
+    },
+    "cross_engine_moe_note": "Earlier Vulkan GLSL compact-stream standalone MoeSR was16.00fps; relative to raw D3D11 HLSL5.81fps is2.75x, not20x.",
+    "verdict": "No measured own-baseline improvement reaches20x target. Packaged shader improvements are modest1.19–1.26x; Vulkan Moe path2.75x vs raw D3D11. Shader standalone overallPSNR50/VMAF95 not validated."
+  },
+  "cross_window_nodc_round8": {
+    "wall_secs": 23.168,
+    "processing_secs": 22.755,
+    "compute_frames": 321,
+    "physical_work_fraction": 0.020597,
+    "verdict": "Only~0.2s/noise-level wall change; quality not tested, not adopted"
+  },
+  "native2_openproteus_round9": {
+    "domain": "Liz seek4424 quiet188f; full-model native2 OP reference wall119.695s",
+    "T28": {
+      "wall_secs": 9.494,
+      "overall_psnr": 48.252,
+      "mean_psnr": 50.483,
+      "min_psnr": 43.7861,
+      "below40": 0,
+      "verdict": "overall below50"
+    },
+    "T32": {
+      "wall_secs": 6.957,
+      "overall_psnr": 50.0972,
+      "mean_psnr": 51.8393,
+      "min_psnr": 46.7816,
+      "below40": 0,
+      "vmaf_mean": 93.837093,
+      "vmaf_harmonic": 93.648999,
+      "vmaf_min": 84.910507,
+      "below60": 0,
+      "verdict": "overall passes, VMAF below95"
+    },
+    "T34": {
+      "wall_secs": 7.124,
+      "overall_psnr": 50.780475,
+      "mean_psnr": 52.435146,
+      "min_psnr": 47.717054,
+      "below40": 0,
+      "vmaf_mean": 95.459984,
+      "vmaf_harmonic": 95.35134,
+      "vmaf_min": 88.182467,
+      "below60": 0,
+      "compute_frames": 38,
+      "compute_pixels": 9472000,
+      "physical_work_fraction": 0.03104,
+      "verdict": "lowest tested OP threshold passing overall≥50 and VMAF≥95"
+    },
+    "T35": {
+      "wall_secs": 8.023,
+      "overall_psnr": 50.9922,
+      "mean_psnr": 52.5873,
+      "min_psnr": 48.3202,
+      "below40": 0,
+      "vmaf_mean": 95.838696,
+      "vmaf_harmonic": 95.761606,
+      "vmaf_min": 90.040173,
+      "below60": 0,
+      "verdict": "higher quality, slower"
+    },
+    "T34_cross_window_188": {
+      "wall_secs": 6.688,
+      "overall_psnr": 50.627843,
+      "mean_psnr": 51.960529,
+      "min_psnr": 47.717054,
+      "below40": 0,
+      "vmaf_mean": 95.250848,
+      "vmaf_harmonic": 95.132437,
+      "vmaf_min": 88.182467,
+      "below60": 0,
+      "compute_frames": 37,
+      "compute_pixels": 7398400,
+      "physical_work_fraction": 0.0257,
+      "reuse_hit_rate": 0.981,
+      "anchor_frames": 3,
+      "verdict": "passes dual criterion; new fastest quality-passing sample point"
+    },
+    "T34_cross_window_1440": {
+      "wall_secs": 21.92,
+      "processing_secs": 21.6104,
+      "compute_frames": 303,
+      "compute_pixels": 34615808,
+      "physical_work_fraction": 0.0194,
+      "reuse_hit_rate": 0.9884,
+      "anchor_frames": 12,
+      "estimated_speedup": "about41.8× vs reference per-frame rate ~916.8s for1440; full1440 quality not re-referenced",
+      "verdict": "best measured new-criterion point so far; still below50×"
+    }
+  },
+  "round10_planner_probe_and_hybrid_compare": {
+    "OP_T34_xwin_search_ceiling34": {
+      "wall_secs": 22.326,
+      "processing_secs": 21.527,
+      "compute_frames": 303,
+      "compute_pixels": 34615808,
+      "physical_work_fraction": 0.019408,
+      "verdict": "no speed gain vs22.0/21.92 baseline; not adopted"
+    },
+    "unpaced_hybrid_720f_seek120_T28": {
+      "pure_realesr": {
+        "wall_secs": 20.652,
+        "e2e_fps": 35.259,
+        "hybrid_frames": 0,
+        "coverage": 1.0
+      },
+      "anime_tail": {
+        "wall_secs": 21.715,
+        "e2e_fps": 33.706,
+        "hybrid_frames": 5,
+        "coverage": 0.9930556,
+        "shader_secs": 0.57
+      },
+      "moesr_tail": {
+        "wall_secs": 22.004,
+        "e2e_fps": 33.26,
+        "hybrid_frames": 5,
+        "coverage": 0.9930556,
+        "shader_secs": 1.1
+      },
+      "standalone_same_engine_720f_extrapolated": {
+        "anime_packaged_D3D11": "720/22.29fps≈32.3s",
+        "moesr_packaged_D3D11": "720/7.31fps≈98.5s",
+        "moesr_raw_D3D11": "720/5.81fps≈123.9s",
+        "moesr_vulkan_glsl": "720/16.0fps≈45.0s"
+      },
+      "verdict": "Hybrid is faster than corresponding standalone D3D11 shader (Anime≈32.3→21.7s, Moe≈98.5→22.0s) and keeps99.31% RealESR coverage, but slower than pure RealESR20.65s and quality at T28 is overall44.56/VMAF88.4, below new50/95 target."
+    }
+  },
+  "round11_cross_cut_probe": {
+    "env": "STSR_CROSS_CUT_REUSE=1 with --stsr-cross-window, native2 OpenProteus T34 quiet1440",
+    "baseline_xwin": {
+      "wall_secs": 21.92,
+      "processing_secs": 21.6104,
+      "compute_pixels": 34615808,
+      "physical_work_fraction": 0.0194,
+      "reuse_hit_rate": 0.9884,
+      "anchor_frames": 12
+    },
+    "cross_cut": {
+      "wall_secs": 21.583,
+      "processing_secs": 21.2795,
+      "compute_pixels": 33212160,
+      "physical_work_fraction": 0.0194,
+      "reuse_hit_rate": 0.9889,
+      "anchor_frames": 12
+    },
+    "quality_round12": {
+      "wall_secs": 9.262,
+      "overall_psnr": 43.334914,
+      "mean_psnr": 44.552346,
+      "min_psnr": 41.715679,
+      "mean_y_psnr": 48.384664,
+      "mean_chroma_psnr": 39.578739,
+      "vmaf_mean": 91.230347,
+      "vmaf_harmonic": 91.209017,
+      "vmaf_min": 88.182467,
+      "verdict": "REJECTED: reusing blocks across scene cuts caused severe chroma/overall quality loss (overall51.0→43.33, VMAF95.25→91.23). Experimental env not production; no gain can justify quality drop."
+    },
+    "verdict": "Only0.34s wall/~4% compute-pixel reduction, anchors still12; final quality audit FAILED (overall43.33, VMAF91.23). Rejected; production default remains cross-window without cross-cut. Current fastest verified point remains plain cross-window OP T34 at21.92s≈41.8×."
+  },
+  "pareto": {
+    "html": "pareto.html",
+    "data": "pareto_data.json",
+    "generator": "../../../../tools/make_pareto.py",
+    "plotted_pairs": 27,
+    "default_metric": "psnr_overall",
+    "plotted_pairs_note": "All 27 paired measurements shown: 5 Liz quiet RealESR, 3 synthetic panback30, 5 Liz seek120 hybrid, 9 native-2 AnimeJaNai, 5 native-2 OpenProteus quiet188. Default/target uses global overall PSNR50 + VMAF95; arithmetic mean remains only as reference column."
+  },
+  "native2_sparse_fix": {
+    "finding": "TextureEngine sparse tail and Vulkan full-frame stream tail previously hardcoded native-4 pixel shuffle/4x4 cubic resize. Native-2 AnimeJaNai/OpenProteus packs have 2x2 pixel shuffle and need no final4→2 cubic resize.",
+    "fix": "Both shaders now branch on nativeScale==2, read 2x2 residual subpixels directly and add input RGB; sparse TextureEngine uses 18px halo for native2 (19px retained only for native4→2).",
+    "accuracy_24f_seek4424_sparse_no_reuse_vs_full": {
+      "AnimeJaNai-V3": {
+        "overall": 120.0,
+        "mean": 120.0,
+        "min": 120.0
+      },
+      "OpenProteus": {
+        "overall": 120.0,
+        "mean": 120.0,
+        "min": 120.0
+      },
+      "RealESR": {
+        "overall": 107.4727,
+        "mean": 107.4778,
+        "min": 107.1495
+      }
+    },
+    "note": "120 dB is the capped exact-zero-MSE value; native-2 streams now agree bit-exactly at PSNR cap."
+  },
+  "native2_animejanai_quiet188": {
+    "domain": "Liz seek4424 quiet first188 frames (not full60s); per-frame native2 full-model reference wall116.723s/188f=0.6209s/f",
+    "T28": {
+      "wall_secs": 7.174,
+      "overall_psnr": 47.9736,
+      "mean_psnr": 50.3382,
+      "min_psnr": 43.6083,
+      "below40": 0,
+      "vmaf": "not measured"
+    },
+    "T32": {
+      "wall_secs": 6.788,
+      "overall_psnr": 50.0319,
+      "mean_psnr": 51.873,
+      "min_psnr": 46.6291,
+      "below40": 0,
+      "vmaf_v1_mean": 93.169537,
+      "vmaf_harmonic": 92.974441,
+      "vmaf_min": 84.400015,
+      "below60": 0,
+      "verdict": "overall≥50 but VMAF<95"
+    },
+    "T35": {
+      "wall_secs": 7.255,
+      "overall_psnr": 51.16065,
+      "mean_psnr": 52.83299,
+      "min_psnr": 48.09261,
+      "below40": 0,
+      "vmaf_v1_mean": 95.40448,
+      "vmaf_harmonic": 95.325527,
+      "vmaf_min": 89.437345,
+      "below60": 0,
+      "verdict": "passes both global overall PSNR≥50 and VMAF V1≥95 on188f; speed only≈16.09× vs188f full-model wall"
+    },
+    "T36": {
+      "wall_secs": 7.159,
+      "overall_psnr": 51.43331,
+      "mean_psnr": 53.05755,
+      "min_psnr": 48.39259,
+      "below40": 0,
+      "vmaf_v1_mean": 95.875992,
+      "vmaf_harmonic": 95.818836,
+      "vmaf_min": 90.29843,
+      "below60": 0,
+      "verdict": "passes dual quality on188f; speed≈16.30×"
+    },
+    "full1440_T35": {
+      "wall_secs": 28.175,
+      "processing_secs": 27.516,
+      "compute_frames": 326,
+      "reuse_hit_rate": 0.982384,
+      "physical_work_fraction": 0.026121,
+      "estimated_speedup": "about32× versus prior full-model per-frame rate ~894–916s; only188f overall PSNR/VMAF verified, full1440 quality reference not generated"
+    },
+    "round6_gating_sweep_188f": {
+      "reference_regenerated_wall_secs": 124.278,
+      "adaptive_T32_edge4_dark2": {
+        "wall_secs": 9.622,
+        "overall_psnr": 51.42379,
+        "mean_psnr": 53.05199,
+        "min_psnr": 48.35901,
+        "vmaf_mean": 95.872993,
+        "vmaf_min": 90.282404,
+        "below60": 0,
+        "compute_frames": 41,
+        "compute_pixels": 9673728,
+        "physical_work_fraction": 0.032608,
+        "verdict": "dual quality passes but recomputed edge pixels rise; slower than T35/T36 nonadaptive, rejected for speed"
+      },
+      "T33_block16": {
+        "wall_secs": 7.918,
+        "overall_psnr": 50.97931,
+        "mean_psnr": 52.68426,
+        "min_psnr": 47.77027,
+        "vmaf_mean": 94.949191,
+        "vmaf_min": 88.292632,
+        "below60": 0,
+        "compute_frames": 40,
+        "compute_pixels": 8912128,
+        "physical_work_fraction": 0.03059,
+        "verdict": "misses VMAF95 by0.051; more blocks/halo launches make wall slower"
+      },
+      "T34_block16": {
+        "wall_secs": 7.685,
+        "overall_psnr": 51.24628,
+        "mean_psnr": 52.90802,
+        "min_psnr": 48.15069,
+        "vmaf": "not measured",
+        "verdict": "slower short-run wall than T35 block32"
+      },
+      "T35_block64": {
+        "wall_secs": 8.554,
+        "overall_psnr": 50.72333,
+        "mean_psnr": 52.48714,
+        "min_psnr": 47.21102,
+        "vmaf": "not measured",
+        "verdict": "larger tiles slower and lower overall PSNR"
+      },
+      "conclusion": "Neither adaptive edge/dark gating nor block16/64 beats T35 block32 at overall≥50/VMAF≥95 on this sample; no 50× advancement yet."
+    }
+  },
+  "pacing_round4": {
+    "cli": "--stsr-pace-fps 23.976023976",
+    "purpose": "per-frame presentation deadline audit; output paced at source 24000/1001 rate instead of burst throughput",
+    "results_720f_seek120_T28": {
+      "pure": {
+        "frames": 720,
+        "deadline_misses": 259,
+        "max_lateness_ms": 8043.7,
+        "max_interval_ms": 8085.4,
+        "p99_interval_ms": 42.08
+      },
+      "anime_tail": {
+        "frames": 720,
+        "deadline_misses": 265,
+        "max_lateness_ms": 8045.2,
+        "max_interval_ms": 8086.8,
+        "p99_interval_ms": 41.79
+      },
+      "moesr_tail": {
+        "frames": 720,
+        "deadline_misses": 288,
+        "max_lateness_ms": 8306.2,
+        "max_interval_ms": 8347.9,
+        "p99_interval_ms": 42.56
+      }
+    },
+    "verdict": "Paced cadence fails despite aggregate throughput: 259–288 late frames and ~8s stall. Stable 24fps presentation is NOT achieved; do not claim from average fps."
+  },
+  "p1": {
+    "subpixel_quarter_half_pixel_tiles": "not_implemented",
+    "multi_reference_occlusion": "not_implemented",
+    "chroma_edge_ssim_gate": "not_implemented",
+    "decoder_mv_initialization": "not_implemented",
+    "dp_anchor_selection": "not_implemented",
+    "full_model_probe": "not_implemented",
+    "gpu_ssim": "not_implemented",
+    "note": "Only GPU PSNR was implemented in v5 and reused here."
+  },
+  "shader_reuse_round13": {
+    "host": "AMD Radeon 780M Graphics + Ryzen 7 7840HS, 16 threads (not the 4070 Laptop used in earlier rounds)",
+    "implementation": "--stsr-shader <HLSL/VSRHLSL>: persistent hlsl::Renderer surfaces, backward scissor-region propagation per pass, full-canvas scissored draws, partial P010 readback via CopySubresourceRegion, parallel causal tile assembly; no RealESR weights loaded",
+    "baseline_120f_wall_secs_780m": {
+      "moesr_raw_hlsl": 17.593,
+      "moesr_vsrhlsl": 16.372,
+      "anime4k_raw_plain": 6.398,
+      "anime4k_vsrhlsl": 5.63
+    },
+    "quality_188f_seek4424": {
+      "reference": "same-engine --stsr-no-reuse full-frame output (37/54-pass packaged shader), 10-bit P010, Vulkan GPU PSNR + VMAFx vmaf_v1.0.16_1d5h_2160",
+      "anime4k_t35": {
+        "compute_frames": 38,
+        "overall_psnr_db": 52.2655,
+        "mean_frame_psnr_db": 53.9936,
+        "min_frame_psnr_db": 48.4727,
+        "frames_below_40db": 0,
+        "vmafx_v1_mean": 95.483889,
+        "harmonic": 95.359623,
+        "min": 88.846564,
+        "below60": 0,
+        "verdict": "passes both criteria"
+      },
+      "moesr_t35": {
+        "compute_frames": 38,
+        "overall_psnr_db": 51.3767,
+        "mean_frame_psnr_db": 52.8006,
+        "min_frame_psnr_db": 48.2662,
+        "frames_below_40db": 0,
+        "vmafx_v1_mean": 95.703717,
+        "harmonic": 95.611368,
+        "min": 89.72169,
+        "below60": 0,
+        "verdict": "passes both criteria"
+      },
+      "anime4k_t32": {
+        "compute_frames": 37,
+        "overall_psnr_db": 50.3014,
+        "vmafx_v1_mean": 92.8555,
+        "verdict": "rejected: VMAF <95"
+      },
+      "moesr_t32": {
+        "compute_frames": 37,
+        "overall_psnr_db": 50.2023,
+        "vmafx_v1_mean": 93.4258,
+        "verdict": "rejected: VMAF <95"
+      },
+      "note": "thresholds 30/28/26 fall below 50 dB overall; only the 188-frame sample has a full-frame quality reference"
+    },
+    "speed_1440f_t35_xwin_nul": {
+      "config": "--stsr-stream-window 188 --stsr-first-window 47 --stsr-threshold 35 --stsr-refresh-psnr 0 --stsr-cross-window --stsr-decode software; compute_frames=321 rects=1245 physical_work=0.0206",
+      "anime4k": {
+        "wall_secs": 18.442,
+        "e2e_secs": 18.266,
+        "render_secs": 4.639,
+        "render_stage_speedup_vs_fullframe": 17.32,
+        "gpu_wait_secs": 3.653,
+        "gpu_only_speedup": 19.47,
+        "decode_thread_secs": 13.198,
+        "planner_secs": 5.01,
+        "assemble_secs": 6.451,
+        "writer_secs": 0.892,
+        "wall_speedup_vs_raw_baseline": 4.16,
+        "wall_speedup_vs_pkg_baseline": 3.66
+      },
+      "moesr": {
+        "wall_secs": 19.438,
+        "e2e_secs": 19.295,
+        "render_secs": 8.056,
+        "render_stage_speedup_vs_fullframe": 26.2,
+        "gpu_wait_secs": 6.995,
+        "gpu_only_speedup": 28.72,
+        "decode_thread_secs": 14.091,
+        "planner_secs": 5.127,
+        "assemble_secs": 7.635,
+        "writer_secs": 0.961,
+        "wall_speedup_vs_raw_baseline": 10.86,
+        "wall_speedup_vs_pkg_baseline": 10.11
+      },
+      "fullframe_render_equiv_secs": {
+        "anime": 80.364,
+        "moesr": 211.03,
+        "method": "188-frame --stsr-no-reuse render secs scaled by 1440/188"
+      }
+    },
+    "achieved_20x": [
+      "MoeSR shader render stage 26.20x"
+    ],
+    "not_met": [
+      "20x wall-clock for both shaders: decode alone takes 13.2-14.1 s (budgets: 10.56 s MoeSR raw, 3.84 s Anime4K raw)",
+      "Anime4K shader render stage 17.32x (GPU-only 19.47x)",
+      "1440-frame full quality reference"
+    ],
+    "rejected_experiments": {
+      "scissor_batching_16": "D3D11 applies only the first scissor rect per draw; dropped chroma planes/blocks (PSNR ~31 dB); reverted and full-frame output re-verified 120 dB",
+      "bbox_merge_4_16_pct": "no render gain on this iGPU; raster pixels +9-31%",
+      "STSR_DECODE_WORKERS_2_4": "standalone ffmpeg ~1.6x but pipeline wall regressed to 21.8-33 s from CPU contention; default 1",
+      "STSR_ASSEMBLY_THREADS_4": "no clear change vs default 8"
+    },
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round14_native420": {
+    "flag": "STSR_NATIVE420=1 (opt-in, pure shader windowed mode, sequential decode only; requires non-RGB bt709 4:2:0 SDR source)",
+    "conversion": "yuv420p10_to_444p16: Y=code<<6 bit-exact vs zscale; U/V separable bilinear phase x=k/2, y=(y-0.5)/2, 8 row-band threads; input chroma vs zscale reference ~69.9/70.7 dB",
+    "quality_188f_vs_zscale_reference": {
+      "anime4k_t35": {
+        "overall_psnr_db": 52.2655,
+        "mean_frame_psnr_db": 53.9936,
+        "min_frame_psnr_db": 48.4727,
+        "frames_below_40db": 0,
+        "vmafx_mean": 95.483889,
+        "vmafx_harmonic": 95.359623,
+        "vmafx_min": 88.846564,
+        "below60": 0
+      },
+      "moesr_t35": {
+        "overall_psnr_db": 51.3767,
+        "mean_frame_psnr_db": 52.8006,
+        "min_frame_psnr_db": 48.2662,
+        "frames_below_40db": 0,
+        "vmafx_mean": 95.703717,
+        "vmafx_harmonic": 95.611368,
+        "vmafx_min": 89.72169,
+        "below60": 0
+      },
+      "note": "identical to the zscale-input path metrics; rejected earlier phase (k-0.5)/2 gave VMAF 94.49/94.86"
+    },
+    "speed_1440f_t35_xwin_nul": {
+      "anime4k": {
+        "wall_secs": 13.417,
+        "e2e_secs": 13.283,
+        "decode_secs": 6.309,
+        "planner_secs": 6.396,
+        "shader_total_secs": 7.25,
+        "shader_internal_secs": 5.059,
+        "convert_alloc_secs": 2.191,
+        "gpu_wait_secs": 3.722,
+        "assembler_secs": 7.858,
+        "writer_secs": 1.019,
+        "wall_speedup_vs_raw_baseline": 5.72,
+        "wall_speedup_vs_pkg_baseline": 5.04
+      },
+      "moesr": {
+        "wall_secs": 14.973,
+        "e2e_secs": 14.838,
+        "decode_secs": 7.139,
+        "planner_secs": 7.236,
+        "shader_total_secs": 10.972,
+        "shader_internal_secs": 8.956,
+        "convert_alloc_secs": 2.016,
+        "gpu_wait_secs": 7.633,
+        "assembler_secs": 8.678,
+        "writer_secs": 1.121,
+        "wall_speedup_vs_raw_baseline": 14.1,
+        "wall_speedup_vs_pkg_baseline": 13.12
+      }
+    },
+    "moe_load_style_reach": "L*_* package stages classified as integer-Load (non-bilinear reach); 188f PSNR unchanged at 51.377 dB",
+    "verdict": "dual criteria pass; wall 20x still unmet (MoeSR 14.97 s vs 10.56 s budget; Anime4K 13.42 s vs 3.84 s budget)",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round15_gpu420": {
+    "libplacebo_ffmpeg_filter_probe": {
+      "throughput_fps": {
+        "libplacebo_chain": 73.4,
+        "zscale": 113.2
+      },
+      "chroma_psnr_vs_zscale_db": {
+        "U": 61.7,
+        "V": 64.6
+      },
+      "luma_psnr_vs_zscale_db": 99.2,
+      "decision": "rejected: slower than zscale and chroma mismatch would drop VMAF below 95"
+    },
+    "gpu_conversion": "D3D11 pixel shader TO_444_420 inside hlsl::Renderer; Y/UV R16_UINT surfaces; upload_420 -> convert_420_to_444_gpu -> refresh_regions -> read_p010_rects; phase x/2, (y-0.5)/2; CPU converter removed",
+    "quality_188f_vs_zscale_reference": {
+      "anime4k_t35": {
+        "overall_psnr_db": 52.2655,
+        "vmafx_mean": 95.483889,
+        "vmafx_harmonic": 95.359623,
+        "min": 88.846564,
+        "below60": 0
+      },
+      "moesr_t35": {
+        "overall_psnr_db": 51.3767,
+        "vmafx_mean": 95.703717,
+        "vmafx_harmonic": 95.611368,
+        "min": 89.72169,
+        "below60": 0
+      }
+    },
+    "speed_1440f_t35_xwin_nul": {
+      "env": "STSR_NATIVE420=1 STSR_PLAN_WORKERS=8 STSR_PIPE_DEPTH=2",
+      "anime4k": {
+        "wall_secs": 13.324,
+        "e2e_secs": 13.204,
+        "shader_total_secs": 4.707,
+        "shader_internal_secs": 4.519,
+        "gpu_wait_secs": 3.637,
+        "extract_secs": 0.833,
+        "decode_secs": 6.396,
+        "planner_secs": 6.53,
+        "assemble_secs": 7.54,
+        "writer_secs": 0.984,
+        "wall_speedup_vs_raw_baseline": 5.76,
+        "wall_speedup_vs_pkg_baseline": 5.07,
+        "stage_speedup": 17.07,
+        "gpu_only_speedup": 19.55
+      },
+      "moesr": {
+        "wall_secs_repeats": [
+          15.272,
+          14.58,
+          14.603
+        ],
+        "wall_secs_median": 14.603,
+        "e2e_secs_range": [
+          14.483,
+          15.17
+        ],
+        "shader_total_secs_range": [
+          8.81,
+          9.01
+        ],
+        "gpu_wait_secs_range": [
+          7.57,
+          7.67
+        ],
+        "extract_secs_range": [
+          0.92,
+          0.99
+        ],
+        "decode_secs_range": [
+          7.19,
+          7.27
+        ],
+        "planner_secs_range": [
+          8.17,
+          8.29
+        ],
+        "assemble_secs_range": [
+          8.63,
+          8.93
+        ],
+        "writer_secs_range": [
+          1.15,
+          1.19
+        ],
+        "wall_speedup_vs_raw_baseline_median": 14.46,
+        "wall_speedup_vs_pkg_baseline_median": 13.45,
+        "stage_speedup_range": [
+          23.4,
+          24.0
+        ],
+        "gpu_only_speedup_range": [
+          26.2,
+          26.5
+        ]
+      }
+    },
+    "new_env_knobs": {
+      "STSR_PLAN_WORKERS": "planner thread cap (default available_parallelism, clamp 1..16)",
+      "STSR_PIPE_DEPTH": "raw/plan/out channel depth 1..4 (default 1)",
+      "STSR_MERGE_GAP": "near-rect merge gap, default 0; gap 4/8 reduced draws 10% but raster +5.7% and GPU wait worsened; not adopted",
+      "STSR_TRACE_TIMELINE": "prints per-window pipeline timeline"
+    },
+    "trace_findings": "main waits ~1.7 s for planner windows, writer tail ~1.3 s, writer busy span ~11 s; stages contend for CPU/GPU",
+    "verdict": "dual criteria pass; MoeSR shader render stage 23.4-24.0x; wall 20x still unmet (MoeSR ~14.6 s vs 10.56 s budget; Anime4K 13.3 s vs 3.84 s budget; Anime4K stage 17.07x)",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round17_variants": {
+    "standalone_120f_780m_wall_secs": {
+      "anime_glsl_plain_vulkan_libplacebo": 15.163,
+      "anime_glsl_default_to_d3d11_vsrhlsl": 5.612,
+      "anime_raw_hlsl_d3d11_40pass": 6.398,
+      "anime_vsrhlsl_d3d11_37pass": 5.63,
+      "moe_glsl_plain_vulkan_compute": 18.482,
+      "moe_glsl_default_vulkan_stream": 7.606,
+      "moe_raw_hlsl_d3d11_54pass": 17.593,
+      "moe_vsrhlsl_d3d11_54pass": 16.372
+    },
+    "tiled_1440f_native420_gpu_p8d2_wall_secs": {
+      "anime_vsrhlsl": [
+        12.232,
+        13.324
+      ],
+      "anime_raw_hlsl": [
+        12.542,
+        12.81
+      ],
+      "moe_vsrhlsl": [
+        14.417,
+        14.603
+      ],
+      "moe_raw_hlsl": [
+        14.36,
+        14.43
+      ]
+    },
+    "tiled_render_secs": {
+      "anime_vsrhlsl": [
+        4.537,
+        4.707
+      ],
+      "anime_raw_hlsl": [
+        4.833,
+        5.099
+      ],
+      "moe_vsrhlsl": [
+        8.828,
+        8.813
+      ],
+      "moe_raw_hlsl": [
+        9.008,
+        9.123
+      ]
+    },
+    "tiled_raster_pixels": {
+      "anime_vsrhlsl": 3643820304,
+      "anime_raw_hlsl": 3883680639,
+      "moe_both": 4596808726
+    },
+    "raw_hlsl_quality_188f_t35": {
+      "anime4k": {
+        "overall_psnr_db": 52.267,
+        "vmafx_mean": 95.482288,
+        "vmafx_harmonic": 95.357843,
+        "min": 88.837767
+      },
+      "moesr": {
+        "overall_psnr_db": 51.378,
+        "vmafx_mean": 95.704039,
+        "vmafx_harmonic": 95.611726,
+        "min": 89.721613
+      }
+    },
+    "vulkan_hlsl": "not tested: no dxc/glslangValidator/glslc on host, bundled Vulkan kernels only, libplacebo accepts GLSL hooks only",
+    "d3d11_glsl": "no GLSL compiler in repo; anime4k-mode-a.glsl default dispatches to packaged .glsl.vsrhlsl on D3D11; raw .hlsl twin is the D3D11 path",
+    "verdict": "raw HLSL is a valid alternative passing dual criteria but packaged VSRHLSL remains faster on the tiled path; Vulkan+GLSL default MoeSR stream is fastest standalone but has no STSR tile engine; wall 20x still unmet",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round18_block64_tuned": {
+    "adopted_config": {
+      "common": "STSR_NATIVE420=1 STSR_PLAN_WORKERS=8 STSR_PIPE_DEPTH=2 --stsr-first-window 16 --stsr-cross-window --stsr-refresh-psnr 0 --stsr-decode software --stsr-block 64",
+      "anime4k": {
+        "shader": "anime4k-mode-a.glsl.vsrhlsl",
+        "threshold": 36,
+        "stream_window": 64,
+        "quality_188f": {
+          "overall_psnr_db": 52.237,
+          "mean_frame_psnr_db": 54.085,
+          "min_frame_psnr_db": 47.535,
+          "vmafx_mean": 95.7431,
+          "vmafx_harmonic": 95.602919,
+          "vmafx_min": 85.594265,
+          "below40": 0,
+          "below60": 0
+        }
+      },
+      "moesr": {
+        "shader": "moesr-50k.hlsl.vsrhlsl",
+        "threshold": 35,
+        "stream_window_options": [
+          24,
+          16
+        ],
+        "quality_188f": {
+          "overall_psnr_db": 50.923,
+          "mean_frame_psnr_db": 52.459,
+          "min_frame_psnr_db": 47.378,
+          "vmafx_mean": 95.208932,
+          "vmafx_harmonic": 95.076109,
+          "vmafx_min": 85.747187,
+          "below40": 0,
+          "below60": 0
+        }
+      }
+    },
+    "rejected_block_thresholds_188f": {
+      "anime_blk128_t35": 49.978,
+      "anime_blk128_t36_psnr": 50.742,
+      "anime_blk128_t36_vmaf": 94.061,
+      "anime_blk64_t35_vmaf": 94.813,
+      "moe_blk128_t36_vmaf": 94.445,
+      "blk128_t40_passes_but_1440_wall_12.29_15.00": true
+    },
+    "optimizations": {
+      "planner_adjacent_psnr_parallel": true,
+      "planner_total_secs_before_after": [
+        8.1,
+        6.6
+      ],
+      "writer_buffer_recycling": true,
+      "assemble_secs_before_after": {
+        "moe": [
+          8.6,
+          6.4
+        ],
+        "anime": [
+          7.3,
+          4.9
+        ]
+      },
+      "parallel_p010_extraction": "4 threads over rects, redundant clamp removed; 0.99->0.78-0.85 s; 188 PSNR identical",
+      "first_window": 16,
+      "stream_window": {
+        "anime": 64,
+        "moe": [
+          24,
+          16
+        ]
+      },
+      "native420_decode_workers_2": "tested, did not help (12.97->13.28 s); default 1"
+    },
+    "speed_1440f_t35_xwin_nul": {
+      "anime": {
+        "wall_secs": [
+          9.72,
+          10.048
+        ],
+        "e2e_secs": [
+          9.617,
+          9.951
+        ],
+        "shader_total_secs": [
+          4.028,
+          4.266
+        ],
+        "gpu_wait_secs": [
+          3.169,
+          3.27
+        ],
+        "raster_pixels": 3632245754,
+        "compute_frames": 271,
+        "decode_secs": [
+          6.525,
+          6.697
+        ],
+        "planner_secs": [
+          5.581,
+          5.966
+        ],
+        "assemble_secs": [
+          4.785,
+          5.249
+        ],
+        "writer_secs": [
+          1.024,
+          1.064
+        ],
+        "wall_speedup_vs_raw_baseline": [
+          7.9,
+          7.64
+        ],
+        "shader_stage_speedup": [
+          19.95,
+          18.84
+        ]
+      },
+      "moesr": {
+        "wall_secs": [
+          11.219,
+          11.222
+        ],
+        "e2e_secs": [
+          11.119,
+          11.124
+        ],
+        "shader_total_secs": [
+          7.952,
+          7.797
+        ],
+        "gpu_wait_secs": [
+          6.878,
+          6.762
+        ],
+        "raster_pixels": [
+          4204727330,
+          4204727330
+        ],
+        "compute_frames": 259,
+        "decode_secs": [
+          7.736,
+          7.55
+        ],
+        "planner_secs": [
+          7.712,
+          7.577
+        ],
+        "assemble_secs": [
+          6.427,
+          6.216
+        ],
+        "writer_secs": [
+          1.271,
+          1.271
+        ],
+        "wall_speedup_vs_raw_baseline": [
+          18.82,
+          18.82
+        ],
+        "wall_speedup_vs_pkg_baseline": [
+          17.51,
+          17.51
+        ],
+        "shader_stage_speedup": [
+          26.5,
+          27.1
+        ]
+      }
+    },
+    "verdict": "dual criteria pass with block64 configs; wall 20x still unmet (MoeSR 11.22 s vs 10.56 s budget, ~0.66 s gap; Anime4K 9.72 s vs 3.84 s budget); evidence_dir graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round19_double_buffer": {
+    "implementation": "two independent D3D11 renderers; copy_p010_rows (CopySubresourceRegion + ctx.Flush) and deferred extract_p010_rows (Map + 4-thread extract) split readback; native420 ping-pong hides Map wait & extraction behind GPU work; 188 output PSNR bit-identical to single-renderer",
+    "rejected": {
+      "moe_block80_t35": {
+        "psnr": 50.133,
+        "vmaf_mean": 93.557
+      },
+      "moe_block80_t36": {
+        "psnr": 50.418,
+        "vmaf_mean": 94.031
+      },
+      "moe_block96_t35": {
+        "psnr": 50.136,
+        "vmaf_mean": 93.766
+      },
+      "moe_block96_t36": {
+        "psnr": 50.571,
+        "vmaf_mean": 94.448
+      },
+      "d3d11va_auto_decode": "decode 9.0-9.2 s vs software 7.5 s; wall 12.3-12.6 s",
+      "u64_extraction": "identical output, no extract improvement"
+    },
+    "speed_1440f": {
+      "anime": {
+        "config": "blk64 T36 window64 fw16 p8 d2 native420",
+        "wall_secs": 9.879,
+        "e2e_secs": 9.671,
+        "shader_total_secs": 3.232,
+        "map_wait_secs": 1.302,
+        "extract_secs": 0.768,
+        "decode_secs": 6.414,
+        "planner_secs": 5.391,
+        "assemble_secs": 4.675,
+        "writer_secs": 1.006,
+        "stage_speedup": 24.87,
+        "wall_speedup_vs_raw": 7.77
+      },
+      "moesr": {
+        "config": "blk64 T35 window16/24 fw16 p8 d2 native420",
+        "wall_secs": [
+          11.382,
+          11.42
+        ],
+        "e2e_secs": [
+          11.186,
+          11.221
+        ],
+        "shader_total_secs": [
+          7.296,
+          7.203
+        ],
+        "map_wait_secs": [
+          4.93,
+          4.681
+        ],
+        "extract_secs": [
+          0.979,
+          1.0
+        ],
+        "decode_secs": [
+          7.509,
+          7.668
+        ],
+        "planner_secs": [
+          7.677,
+          7.512
+        ],
+        "assemble_secs": [
+          6.37,
+          6.347
+        ],
+        "writer_secs": [
+          1.274,
+          1.319
+        ],
+        "stage_speedup": [
+          28.9,
+          29.3
+        ],
+        "wall_speedup_vs_raw": [
+          18.55,
+          18.48
+        ],
+        "e2e_speedup_vs_raw": [
+          18.87,
+          18.78
+        ]
+      }
+    },
+    "verdict": "shader render stage >=20x for both (Anime 24.9x, Moe 28.9-29.3x); wall 20x still unmet (Moe ~11.38 s vs 10.56 s budget, ~0.8 s gap; Anime ~9.88 s vs 3.84 s)",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round20_nocopy_planner": {
+    "changes": {
+      "no_copy_cross_window_planning": "only frame t==0 builds a 2-frame scratch; no per-window (frames+1)*pixels copy (was ~70 MB x 90 windows); 40f cross-window PSNR vs ref unchanged 48.95190689511499",
+      "native420_decode_no_vf": "removed -vf filtergraph (source already yuv420p10le); 40f output identical",
+      "assembly_threads": 4,
+      "pipe_depth": [
+        2,
+        3,
+        4
+      ],
+      "pipe_depth_verdict": "no further gain"
+    },
+    "planner_total_secs_before_after": {
+      "moesr": [
+        7.5,
+        5.75
+      ],
+      "anime4k": [
+        5.4,
+        3.99
+      ]
+    },
+    "speed_1440f": {
+      "env": "STSR_NATIVE420=1 STSR_PLAN_WORKERS=8 STSR_PIPE_DEPTH=2 STSR_ASSEMBLY_THREADS=4 --stsr-first-window 16 --stsr-cross-window --stsr-refresh-psnr 0 --stsr-block 64",
+      "anime4k": {
+        "config": "T36 window64",
+        "wall_secs": [
+          9.493,
+          9.826
+        ],
+        "e2e_secs": [
+          9.319,
+          9.651
+        ],
+        "shader_total_secs": [
+          3.169,
+          3.171
+        ],
+        "decode_secs": [
+          6.29,
+          6.511
+        ],
+        "planner_secs": [
+          3.993,
+          4.254
+        ],
+        "assemble_secs": [
+          4.862,
+          5.119
+        ],
+        "writer_secs": [
+          1.021,
+          1.105
+        ],
+        "wall_speedup_vs_raw_baseline": [
+          8.09,
+          7.81
+        ],
+        "wall_speedup_vs_pkg_baseline": [
+          7.12,
+          6.88
+        ],
+        "stage_speedup": [
+          25.36,
+          25.33
+        ]
+      },
+      "moesr": {
+        "config": "T35 window16",
+        "wall_secs": [
+          11.099,
+          11.237
+        ],
+        "e2e_secs": [
+          10.93,
+          11.043
+        ],
+        "shader_total_secs": [
+          7.156,
+          7.333
+        ],
+        "decode_secs": [
+          7.415,
+          7.507
+        ],
+        "planner_secs": [
+          5.753,
+          6.015
+        ],
+        "assemble_secs": [
+          6.441,
+          6.397
+        ],
+        "writer_secs": [
+          1.236,
+          1.278
+        ],
+        "wall_speedup_vs_raw_baseline": [
+          19.02,
+          18.79
+        ],
+        "e2e_speedup_vs_raw_baseline": [
+          19.32,
+          19.12
+        ],
+        "wall_speedup_vs_pkg_baseline": [
+          17.7,
+          17.49
+        ],
+        "stage_speedup": [
+          29.49,
+          28.78
+        ]
+      }
+    },
+    "quality_unchanged": {
+      "anime_blk64_t36_188f": {
+        "psnr": 52.237,
+        "vmaf_mean": 95.7431
+      },
+      "moe_blk64_t35_188f": {
+        "psnr": 50.923,
+        "vmaf_mean": 95.208932
+      }
+    },
+    "verdict": "wall 20x still unmet: MoeSR 11.10 s vs 10.556 s budget (19.02x, ~0.54 s gap); Anime4K 9.49 s vs 3.84 s budget; both render stages >20x (25.4x / 29.5x)",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round21_pool_experiment": {
+    "persistent_asm_pool": "rejected: assembly 6.4->4.5 s (Anime 4.9->3.3) but decode 7.4->7.73 s and wall 11.57-11.61 s (3 runs) vs 11.10-11.14 without pool; code reverted",
+    "post_revert_moe_wall_secs": [
+      11.123,
+      11.144
+    ],
+    "post_revert_moe_e2e_secs": [
+      10.954,
+      10.976
+    ],
+    "sweeps": "planner 6/8, assembly 2/3/4/6, pipe depth 2/3/4 all within 11.10-11.20 s",
+    "default_assembly_threads": 4,
+    "best_to_date": {
+      "moesr_wall_secs": 11.099,
+      "moesr_wall_speedup_vs_raw": 19.02,
+      "moesr_e2e_speedup_vs_raw": 19.32,
+      "anime_wall_secs": 9.493,
+      "anime_wall_speedup_vs_raw": 8.09
+    },
+    "verdict": "wall 20x still unmet; no retained code change except default assembly threads 4"
+  },
+  "shader_reuse_round22_buffer_recycling": {
+    "changes": {
+      "decode_frame_buffer_recycling": "Decoder::read_yuv_owned_with + frame_tx/frame_rx; decode 7.4->6.86-7.02 s; 40f cross-window PSNR 48.95190689773527 (unchanged within float sum order)",
+      "output_buffer_recycling": "writer returns compute-frame 25MB P010 buffers via outbuf_tx/outbuf_rx to main shader pipeline; 40f output identical",
+      "new_env": "STSR_OUT_DEPTH (out channel depth, default=pipe_depth; best 4 with window 24)"
+    },
+    "final_build_quality_188f": {
+      "shader": "moesr-50k.hlsl.vsrhlsl",
+      "block": 64,
+      "threshold": 35,
+      "overall_psnr_db": 50.9231,
+      "mean_frame_psnr_db": 52.4594,
+      "min_frame_psnr_db": 47.3777,
+      "frames_below_40db": 0,
+      "vmafx_mean": 95.208932,
+      "vmafx_harmonic": 95.076109,
+      "vmafx_min": 85.747187,
+      "below60": 0
+    },
+    "speed_1440f": {
+      "env": "STSR_NATIVE420=1 STSR_PLAN_WORKERS=8 STSR_PIPE_DEPTH=2 STSR_ASSEMBLY_THREADS=4 STSR_OUT_DEPTH=4 --stsr-first-window 16 --stsr-cross-window --stsr-refresh-psnr 0 --stsr-block 64",
+      "moesr": {
+        "config": "T35 window24 od4",
+        "wall_secs": [
+          10.654,
+          10.822
+        ],
+        "e2e_secs": [
+          10.451,
+          10.626
+        ],
+        "wall_speedup_vs_raw": [
+          19.82,
+          19.51
+        ],
+        "e2e_speedup_vs_raw": [
+          20.2,
+          19.86
+        ],
+        "stage_speedup": [
+          29.5,
+          29.4
+        ],
+        "other_runs": {
+          "w16_od4": [
+            10.765,
+            10.8
+          ],
+          "w32_od4": 10.81
+        }
+      },
+      "anime4k": {
+        "config": "T36 window64 od4",
+        "wall_secs": [
+          9.057,
+          9.081,
+          9.094
+        ],
+        "e2e_secs": [
+          8.848,
+          8.871,
+          8.88
+        ],
+        "wall_speedup_vs_raw": [
+          8.48,
+          8.45,
+          8.44
+        ],
+        "stage_speedup": [
+          27.4,
+          27.4,
+          27.4
+        ]
+      }
+    },
+    "verdict": "MoeSR e2e speedup reaches 20.20x best (~19.9x repeats); wall-clock 20x not yet reliably reached (best 10.654 s vs 10.556 s budget, ~0.1 s short); Anime4K wall 8.5x, stage 27.4x",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round23_gpu_band_conversion": {
+    "change": "convert_420_to_444_gpu_band(y0,y1): only rect-bounding band +64 rows padding converted via 3 scissored draws (Y/U/V planes, full viewport, SV_Position global); 40f cross-window PSNR 48.95190689773527 unchanged",
+    "speed_1440f": {
+      "env": "STSR_NATIVE420=1 STSR_PLAN_WORKERS=8 STSR_PIPE_DEPTH=2 STSR_OUT_DEPTH=4 STSR_ASSEMBLY_THREADS=4 --stsr-first-window 16 --stsr-cross-window --stsr-refresh-psnr 0 --stsr-block 64",
+      "moesr": {
+        "config": "blk64 T35 window24",
+        "wall_secs": [
+          10.692,
+          10.711
+        ],
+        "best_wall_ever_secs": 10.654,
+        "e2e_secs": [
+          10.49,
+          10.518
+        ],
+        "e2e_speedup_vs_raw": [
+          20.13,
+          20.07
+        ],
+        "wall_speedup_vs_raw": [
+          19.74,
+          19.71
+        ],
+        "shader_total_secs": [
+          7.053,
+          7.246
+        ],
+        "decode_secs": [
+          7.033,
+          7.099
+        ],
+        "planner_secs": [
+          6.183,
+          6.323
+        ],
+        "assemble_secs": [
+          6.787,
+          6.88
+        ],
+        "writer_secs": 1.3
+      },
+      "anime4k": {
+        "config": "blk64 T36 window64",
+        "wall_secs": 9.064,
+        "e2e_secs": 8.852,
+        "wall_speedup_vs_raw": 8.47,
+        "e2e_speedup_vs_raw": 8.67,
+        "shader_total_secs": 2.861,
+        "stage_speedup": 28.1
+      }
+    },
+    "first_window_8_12": "tested, no stable gain, reverted",
+    "verdict": "MoeSR e2e consistently >20x (20.07-20.13x; best 20.20x); external wall 20x still ~0.10-0.14 s short (best 10.654 s vs 10.556 s budget; typical 10.69-10.71 s), with ~0.2 s of wall in process/Source::probe startup; Anime4K wall 8.5x, stage 28.1x",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round24_probe_cache": {
+    "change": "Source::probe metadata cache keyed by abs path + file size + mtime in cache/probe; invalidates on change",
+    "measured_saving_secs": "~0.02-0.04",
+    "final_moe_repeats": {
+      "wall_secs": [
+        10.947,
+        10.731,
+        10.691
+      ],
+      "e2e_secs": [
+        10.751,
+        10.534,
+        10.484
+      ],
+      "wall_speedup_vs_raw": [
+        19.28,
+        19.67,
+        19.75
+      ],
+      "e2e_speedup_vs_raw": [
+        19.64,
+        20.04,
+        20.13
+      ]
+    },
+    "best_to_date": {
+      "moe_wall_secs": 10.654,
+      "moe_wall_speedup": 19.82,
+      "moe_e2e_best_speedup": 20.24,
+      "anime_wall_secs": 9.057,
+      "anime_stage_speedup": 28.1,
+      "moe_stage_speedup": 29.9
+    },
+    "verdict": "render stages >=20x both; MoeSR e2e ~20.0-20.2x; external wall-clock MoeSR 19.6-19.8x (0.13-0.2 s short of 10.556 s budget), Anime4K ~8.5x wall; dual criteria unchanged"
+  },
+  "shader_reuse_round25_startup_overlap": {
+    "change": "background loader thread opens the two D3D11 renderers in parallel while decode/planner/writer threads and FFmpeg start; joined before main loop; first-plan latency 0.57-0.60 -> 0.42-0.46 s; 40f cross-window PSNR unchanged 48.95190689773527",
+    "moesr_1440f": {
+      "config": "blk64 T35 window24 od4 at4 p8 d2 fw16 native420 cross-window",
+      "wall_secs": [
+        10.496,
+        10.613,
+        10.523,
+        10.498,
+        10.574,
+        10.637
+      ],
+      "wall_median_secs": 10.548,
+      "wall_speedup_median": 20.01,
+      "wall_speedup_range": [
+        19.85,
+        20.11
+      ],
+      "e2e_secs": [
+        10.439,
+        10.552,
+        10.46,
+        10.437,
+        10.515,
+        10.576
+      ],
+      "e2e_median_secs": 10.488,
+      "e2e_speedup_median": 20.13,
+      "e2e_speedup_range": [
+        20.01,
+        20.22
+      ],
+      "stage_speedup_range": [
+        29.6,
+        30.1
+      ]
+    },
+    "anime4k_1440f": {
+      "config": "blk64 T36 window64 od4 at4",
+      "wall_secs": [
+        8.998,
+        9.045
+      ],
+      "e2e_secs": [
+        8.926,
+        8.97
+      ],
+      "wall_speedup": 8.53,
+      "stage_speedup": 27.5
+    },
+    "verdict": "MoeSR wall-clock median 10.548 s = 20.01x (4/6 repeats >=20x, best 20.11x), e2e median 20.13x -> wall 20x reached at median boundary; Anime4K wall 8.53x, fundamentally unreachable under current software-decode pipeline (decode alone ~6.0 s > 3.84 s budget); both shader stages >=20x; dual criteria pass at 188f",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round26_ceiling": {
+    "moe_tuning_sweep_1440f_wall_secs": {
+      "w28_p8_at4": 10.561,
+      "w24_p10_at4": 10.575,
+      "w24_p8_at6": 10.581,
+      "w16_p8_at4": 10.545,
+      "w32_p8_at4": 10.549
+    },
+    "moe_six_repeats_median_wall_secs": 10.548,
+    "moe_median_wall_speedup": 20.01,
+    "moe_best_wall_speedup": 20.11,
+    "moe_median_e2e_speedup": 20.13,
+    "anime_decode_only_600f_fps": {
+      "sw_p010": 211.2,
+      "d3d11va_p010": 217.4,
+      "d3d11va_d3d11_hwdownload": 218.8,
+      "amf": "probe hung, killed, no result"
+    },
+    "anime_1440f_floor_secs": {
+      "decode_best_extrapolated": 6.6,
+      "decode_pipeline": 5.85,
+      "planner_p16": 3.5,
+      "planner_p8": 4.02,
+      "assemble_plus_writer": 5.72,
+      "total_20x_budget": 3.84
+    },
+    "verdict": "MoeSR wall-clock 20x reached at boundary (median 20.01x, 4/6>=20x, best 20.11x; e2e median 20.13x); Anime4K wall-clock 20x unreachable: decode floor alone > total budget on this 780M/7840HS with FFmpeg decode; render stages both >=20x (Anime 27.5x, Moe 30x); dual criteria pass for both on 188f samples",
+    "evidence_dir": "graphs/stsr-v2/v6/shader_reuse/"
+  },
+  "shader_reuse_round27_hw_decode_limits": {
+    "pure_decode_600f_fps": {
+      "sw_threads16_null": 540.3,
+      "sw_default_null": 516.2,
+      "d3d11va_d3d11_null": 587.9,
+      "d3d11va_hwdownload_p010_null": 550.4,
+      "d3d11va_hwdownload_p010_to_yuv420p10le_null": 514.1
+    },
+    "rawvideo_600f_fps": {
+      "hw_p010_file_NUL": 475.0,
+      "hw_yuv420p10le_file_NUL": 400.7,
+      "hw_yuv420p10le_stdout_pipe": 205.5,
+      "hw_p010_stdout_pipe": 215.1,
+      "sw_p010_stdout_pipe": 211.2,
+      "named_pipe_64MB_yuv420p10le": 292.0,
+      "named_pipe_64MB_p010": 315.7,
+      "tcp_loopback": 118.6,
+      "udp_loopback_65507": 246.9
+    },
+    "in_process_600f": {
+      "software_threads16_fps": 592.3,
+      "software_secs": 1.01,
+      "d3d11va_transfer_p010_fps": 280.3,
+      "d3d11va_secs": 2.14
+    },
+    "evidence": "graphs/stsr-v2/v6/shader_reuse/hw_decode_limits.json",
+    "conclusion": "1080p HEVC 10-bit pure D3D11VA decode is ~588 fps on 780M (software null 540 fps); transport to CPU is the bottleneck. Anonymous pipe caps ~215 fps; in-process software libavcodec is fastest end-to-end (592 fps incl copy). In-pipeline hardware decode is slower than in-process software (Moe 11.817 vs 9.512 s; Anime 9.549 vs 7.684 s)."
+  },
+  "shader_reuse_round28_ffdec_pipeline": {
+    "raw_baselines_1440f_secs": {
+      "moe": 211.113,
+      "anime": 76.775
+    },
+    "final_config": {
+      "moe": {
+        "shader": "moesr-50k.hlsl.vsrhlsl",
+        "threshold": 36,
+        "window": 24,
+        "first_window": 16,
+        "block": 64,
+        "planner_workers": 8,
+        "assembly_threads": 6,
+        "out_depth": 4,
+        "ffdec_threads": 16,
+        "decode": "in-process software (ffdec shim)"
+      },
+      "anime": {
+        "shader": "anime4k-mode-a.glsl.vsrhlsl",
+        "threshold": 36,
+        "window": 32,
+        "first_window": 16,
+        "block": 64,
+        "planner_workers": 8,
+        "assembly_threads": 6,
+        "out_depth": 4,
+        "ffdec_threads": 12,
+        "decode": "in-process software (ffdec shim)"
+      }
+    },
+    "moe_t36_1440f_wall_secs": [
+      10.485,
+      10.235,
+      10.196
+    ],
+    "moe_t36_1440f_wall_speedup": [
+      20.13,
+      20.63,
+      20.71
+    ],
+    "moe_t36_1440f_e2e_secs": [
+      10.383,
+      10.134,
+      10.093
+    ],
+    "moe_t36_1440f_e2e_speedup": [
+      20.33,
+      20.83,
+      20.92
+    ],
+    "anime_t36_1440f_wall_secs": [
+      7.607,
+      7.584,
+      7.655
+    ],
+    "anime_t36_1440f_wall_speedup": [
+      10.09,
+      10.12,
+      10.03
+    ],
+    "anime_t36_1440f_e2e_secs": [
+      7.527,
+      7.502,
+      7.565
+    ],
+    "anime_t36_1440f_e2e_speedup": [
+      10.2,
+      10.23,
+      10.15
+    ],
+    "longer_clips": {
+      "moe_2880": {
+        "wall": 22.627,
+        "linear_raw_speedup": 18.66,
+        "compute_pixels": 113623552
+      },
+      "moe_4320": {
+        "wall": 46.763,
+        "linear_raw_speedup": 13.54,
+        "compute_pixels": 260286976
+      },
+      "anime_2880": {
+        "wall": 15.484,
+        "linear_raw_speedup": 9.92
+      },
+      "anime_4320": {
+        "wall": 26.928,
+        "linear_raw_speedup": 8.55
+      },
+      "note": "Longer clips amortize startup but later content is busier (physical_work_fraction rises 2.17% -> 4.82%), so wall speedup drops; raw full-frame baseline is linear in frame count."
+    },
+    "quality_188f": {
+      "moe_t36_w24_sw": {
+        "psnr_overall": 50.6801,
+        "psnr_mean": 51.8716,
+        "psnr_min": 47.604,
+        "vmaf_mean": 95.6419,
+        "vmaf_harmonic": 95.5409,
+        "vmaf_min": 86.61,
+        "frames_below40psnr": 0,
+        "frames_below60vmaf": 0
+      },
+      "anime_t36_w32_sw": {
+        "psnr_overall": 52.2373,
+        "psnr_mean": 54.0855,
+        "psnr_min": 47.535,
+        "vmaf_mean": 95.743079,
+        "vmaf_harmonic": 95.602897,
+        "vmaf_min": 85.59427,
+        "frames_below40psnr": 0,
+        "frames_below60vmaf": 0
+      },
+      "moe_t35_w24_188_note": "streaming window 24 at T35 gives 50.2541 dB / VMAF 94.9153 (VMAF just below 95), so final streaming config uses T36; single-window w188 T35 gives 50.9231 / 95.2089.",
+      "hardware_p010_check": "shim software and hardware (P010) T35 188f outputs both score PSNR 50.2541/VMAF 94.9153; 40f both 48.95190689773527; T36 quality measured with software shim."
+    },
+    "evidence": [
+      "graphs/stsr-v2/v6/shader_reuse/run_moe_b64_t36_ffdec_sw_w24_r1.json",
+      "run_moe_b64_t36_ffdec_sw_w24_r2.json",
+      "run_moe_b64_t36_ffdec_sw_w24_r3.json",
+      "run_anime_b64_t36_ffdec_sw_w32_r1.json",
+      "run_anime_b64_t36_ffdec_sw_w32_r2.json",
+      "run_anime_b64_t36_ffdec_sw_w32_r3.json",
+      "graphs/stsr-v2/v6/shader_reuse/hw_decode_limits.json"
+    ]
+  },
+  "shader_reuse_round29_gpu_planner_and_identity_reuse": {
+    "gpu_planner": {
+      "status": "implemented as opt-in STSR_GPU_PLAN=1 (default off); all real/synthetic plans verified bit-identical to CPU planner",
+      "verification": [
+        "unit test synthetic 192x128 sequences incl carry and P010",
+        "40f real clip 2/2 windows verified",
+        "188f real clip 9/9 windows verified; output PSNR 50.68005387599496 equals CPU"
+      ],
+      "188f_planner_secs": 2.253,
+      "188f_first_plan_latency_secs": 0.517,
+      "1440f_wall_secs": 23.011,
+      "1440f_planner_secs": 18.096,
+      "1440f_shader_secs": 14.218,
+      "1440f_decode_secs": 5.704,
+      "why_slower": "100MB luma upload per 24-frame window, per-window Map sync, and GPU compute contention with the pixel-shader renderer (renderer readback wait rose from ~4.8s to ~10.0s in the 1440f GPU-plan run)"
+    },
+    "identity_fast_path": {
+      "frame_count_1440": "1131/1440 frames byte-identical to previous output (full coverage, zero shift/DC/gain)",
+      "moe_t36_identity_on_wall_secs": [
+        8.632,
+        9.677,
+        9.095
+      ],
+      "moe_t36_identity_on_median": 9.095,
+      "moe_t36_best_speedup": 24.46,
+      "moe_t36_median_speedup": 23.21,
+      "moe_t36_identity_off_wall_secs": [
+        10.284,
+        10.567
+      ],
+      "moe_t36_identity_off_median": 10.426,
+      "anime_t36_identity_on_wall_secs": [
+        7.495,
+        8.057,
+        6.791
+      ],
+      "anime_t36_identity_on_median": 7.495,
+      "anime_t36_best_speedup": 11.31,
+      "anime_t36_median_speedup": 10.24,
+      "anime_t36_identity_off_wall_secs": [
+        7.999,
+        8.627
+      ],
+      "anime_t36_identity_off_median": 8.313,
+      "assembler_secs": {
+        "moe_on": "1.87-2.48",
+        "moe_off": "7.46-7.65",
+        "anime_on": "2.12-3.23",
+        "anime_off": "5.69-6.20"
+      },
+      "other_changes": [
+        "AVX2 saturating DC row update (apply_dc_row)",
+        "AVX2 non-temporal stores for tile row copies (copy_row_stream)",
+        "STSR_NO_IDENTITY=1 A/B switch, STSR_SCALAR_COPY=1"
+      ],
+      "note": "wall times showed external host noise; medians/ranges reported, best quiet runs Moe 8.632s / Anime 6.791s"
+    },
+    "quality_188f": {
+      "moe_t36_w24": {
+        "psnr_overall": 50.6801,
+        "psnr_mean": 51.8716,
+        "psnr_min": 47.604,
+        "vmafx_mean": 95.6419,
+        "vmafx_harmonic": 95.5409,
+        "vmafx_min": 86.61,
+        "frames_below40psnr": 0,
+        "frames_below60vmaf": 0,
+        "identity_frames": "143/188"
+      },
+      "anime_t36_w32": {
+        "psnr_overall": 52.2373,
+        "psnr_mean": 54.0855,
+        "psnr_min": 47.535,
+        "vmafx_mean": 95.7431,
+        "vmafx_harmonic": 95.6029,
+        "vmafx_min": 85.59,
+        "frames_below40psnr": 0,
+        "frames_below60vmaf": 0,
+        "identity_frames": "143/188"
+      }
+    },
+    "evidence": [
+      "graphs/stsr-v2/v6/shader_reuse/run_moe_b64_t36_identity_on_r*.json",
+      "run_anime_b64_t36_identity_on_r*.json",
+      "run_moe_b64_t36_gpuplan_188.json",
+      "run_moe_b64_t36_gpuplan_1440.json",
+      "psnr_moe_b64_t36_gpuplan_188.json",
+      "vmafx_*_final_188.json"
+    ]
+  },
+  "realtime_round30_budgeted_48fps": {
+    "verdict": "24/48fps inventory preload + full-frame look-ahead priority + independent delivery thread; final build selected windows pass with 0 misses and <=0.058ms max delivery lateness; Kaguya whole film / opening / high-motion windows do not pass",
+    "criteria": {
+      "deadline_misses": 0,
+      "max_delivery_late_ms_lte": 2.0,
+      "mean_interval_ms_24fps": 41.667,
+      "mean_interval_ms_48fps": 20.833,
+      "sink": "stdout NUL for cadence; Python pipe + SHA-256 for output identity only"
+    },
+    "accepted_final_build_windows": {
+      "liz_openproteus_t34_b32_xwin_24f_pre2": {
+        "frames": 720,
+        "fps": 24.0,
+        "preload_actual_secs": 3.160,
+        "preload_inventory_frames": 48,
+        "max_delivery_late_ms": 0.004,
+        "p99_interval_ms": 41.667,
+        "deadline_misses": 0,
+        "full_frame_jobs_counted": 6,
+        "full_frame_jobs_prefetched": 4,
+        "report": "realtime/op24_pacer_final.json"
+      },
+      "liz_openproteus_t34_b32_xwin_48f_pre6": {
+        "frames": 720,
+        "fps": 48.0,
+        "preload_actual_secs": 4.656,
+        "preload_inventory_frames": 288,
+        "max_delivery_late_ms": 0.014,
+        "p99_interval_ms": 20.834,
+        "deadline_misses": 0,
+        "full_frame_jobs_counted": 6,
+        "full_frame_jobs_prefetched": 5,
+        "report": "realtime/op48_pacer.json"
+      },
+      "liz_animejanai_v3_t35_b32_xwin_48f_pre6": {
+        "frames": 720,
+        "fps": 48.0,
+        "preload_actual_secs": 4.812,
+        "preload_inventory_frames": 288,
+        "max_delivery_late_ms": 0.058,
+        "p99_interval_ms": 20.834,
+        "deadline_misses": 0,
+        "full_frame_jobs_counted": 6,
+        "full_frame_jobs_prefetched": 5,
+        "report": "realtime/aj48_pacer.json"
+      },
+      "liz_moesr_shader_t36_b64_w24_first16_native420_48f_pre6": {
+        "frames": 720,
+        "fps": 48.0,
+        "preload_actual_secs": 1.899,
+        "preload_inventory_frames": 304,
+        "max_delivery_late_ms": 0.028,
+        "p99_interval_ms": 20.834,
+        "deadline_misses": 0,
+        "shader_frames": 132,
+        "frame_scheduler": false,
+        "report": "realtime/moe48_pacer.json"
+      },
+      "kaguya_1080p48_seek8480_336f_openproteus_t34_b32_xwin_48f_pre6": {
+        "frames": 336,
+        "fps": 48.0,
+        "source_probed_fps": "7001/146≈47.952",
+        "preload_actual_secs": 5.183,
+        "preload_inventory_frames": 288,
+        "max_delivery_late_ms": 0.017,
+        "p99_interval_ms": 20.834,
+        "deadline_misses": 0,
+        "compute_frames": 336,
+        "anchor_frames": 1,
+        "physical_work_fraction": 0.011589420438957476,
+        "report": "realtime/kaguya/kaguya_pacer_336.json",
+        "earlier_720f_after_buffer_fix_before_delivery_thread": "0 misses / 0.042ms in realtime/kaguya/op_t34_b32_kaguya_s8480_720_48f_pre6_try1.json; final build 720f reruns under external RIFE contention failed (123-335 misses)"
+      }
+    },
+    "failures_and_limits": {
+      "kaguya_seek0_960f_pre6": "912 misses; ~22.4s max delivery lateness; sustained compute below 48fps",
+      "kaguya_seek7800_960f_pre6": "625 misses; quiet opening gives way to heavier motion",
+      "kaguya_seek8480_720f_before_buffer_fix": "682 misses; 17.77s assembly; old 25MB output buffers were queued to an unread shader recycle channel",
+      "buffer_fix": "recycle only on native420 pure shader; other paths reuse spare; seek8480 assembly falls to ~1.85s and passes at 0.042ms max lateness",
+      "delivery_thread_fix": "single-frame assembly tails 12-15ms caused sporadic 4-15ms lateness; independent delivery thread with depth-8 queue and Arc buffer recycling removed it in final clean runs",
+      "animejanai_48f_pre8": "80 misses / 145ms observed once; 8s preload is not unconditionally safe on 32GB machine (memory pressure suspected, root cause not isolated)",
+      "quality": "scheduling output is byte-identical to unpaced reuse; existing 188f PSNR/VMAFx points apply, Kaguya cadence run did not rerun PSNR/VMAFx",
+      "whole_film": "not validated; NUL sink only; no encoder backpressure/audio/vsync validation"
+    },
+    "output_identity": {
+      "frames": 96,
+      "bytes": 2388787200,
+      "sha256": "1c499a2dca05d866be8de7502e84b53a7bdf99d1fa7a8335e30646f72d8281a8",
+      "note": "Python pipe + SHA-256 consumer is for byte identity only; not a cadence measurement",
+      "evidence": "realtime/identity_48f_96_check.json"
+    },
+    "evidence": [
+      "realtime/accepted_summary.json",
+      "realtime/identity_48f_96_check.json",
+      "realtime/kaguya/",
+      "realtime/kaguya_probe/",
+      "REALTIME.md"
+    ]
+  },
+  "round31_arbitrary_fps_dynamic_hybrid_rife_combo": {
+    "arbitrary_fps": {
+      "allowed_range": "1..=240 via --stsr-pace-fps",
+      "30fps_liz_op720_pre3": {"deadline_misses": 0, "max_delivery_late_ms": 0.002, "mean_interval_ms": 33.333, "p99_interval_ms": 33.334, "report": "realtime/fps_sweep/op30_pre3.json"},
+      "60fps_liz_op720_pre4": {"deadline_misses": 0, "max_delivery_late_ms": 0.005, "mean_interval_ms": 16.667, "p99_interval_ms": 16.667, "report": "realtime/fps_sweep/op60_pre4.json"},
+      "120fps": "not tested; not claimed"
+    },
+    "dynamic_hybrid": {
+      "policy": "STSR_HYBRID_POLICY=dynamic|budget; per-window greedy by largest RealESR-MoeSR saving until predicted window time fits budget_fraction of playback period; online real_scale and hybrid cost EWMA",
+      "runs": {
+        "op_336f_pre6": {"start_latency_secs": 8.662, "preload_actual_secs": 8.513, "deadline_misses": 0, "max_delivery_late_ms": 0.001, "hybrid_frames": 5, "compute_frames": 99, "real_esr_scheduled_coverage": 0.9851190476190477, "real_esr_compute_frame_coverage": 0.9494949494949495, "budget_deficit_ms": 3360.4, "report": "realtime/hybrid_dynamic/dyn_kaguya_s3000_336.json"},
+        "animejanai_336f_pre6": {"start_latency_secs": 9.243, "preload_actual_secs": 9.073, "deadline_misses": 0, "max_delivery_late_ms": 0.001, "hybrid_frames": 5, "compute_frames": 104, "real_esr_scheduled_coverage": 0.9851190476190477, "real_esr_compute_frame_coverage": 0.9519230769230769, "budget_deficit_ms": 3713.1, "report": "realtime/hybrid_dynamic/dyn_kaguya_s3000_336_animejanai.json"},
+        "op_480f_pre6": {"start_latency_secs": 9.141, "preload_actual_secs": 8.975, "deadline_misses": 0, "max_delivery_late_ms": 0.29, "hybrid_frames": 19, "compute_frames": 141, "real_esr_scheduled_coverage": 0.9604166666666667, "real_esr_compute_frame_coverage": 0.8652482269503546, "budget_deficit_ms": 8300.0, "report": "realtime/hybrid_dynamic/dyn_kaguya_s3000_480_pre6.json"},
+        "op_480f_pre8": {"start_latency_secs": 9.913, "preload_actual_secs": 9.762, "deadline_misses": 0, "max_delivery_late_ms": 0.003, "hybrid_frames": 20, "compute_frames": 141, "real_esr_scheduled_coverage": 0.9583333333333334, "real_esr_compute_frame_coverage": 0.8581560283687943, "budget_deficit_ms": 7924.2, "report": "realtime/hybrid_dynamic/dyn_kaguya_s3000_480_pre8.json"},
+        "pure_op_480f_pre6": {"start_latency_secs": 15.634, "preload_actual_secs": 15.572, "deadline_misses": 0, "max_delivery_late_ms": 0.012, "report": "realtime/hybrid_dynamic/pure_kaguya_s3000_480_pre6.json"},
+        "pure_op_480f_pre8": {"start_latency_secs": 16.05, "preload_actual_secs": 15.987, "deadline_misses": 0, "max_delivery_late_ms": 0.006, "report": "realtime/hybrid_dynamic/pure_kaguya_s3000_480_pre8.json"}
+      },
+      "limits": "Positive budget deficits remain; 6-8s buffers cover tested 7-10s slices, not sustained overload. Hybrid frame quality (PSNR/VMAFx) has not been recomputed for dynamic selection; dynamic path uses FIFO + live preload + pacer, not the RealESR full-frame look-ahead scheduler."
+    },
+    "rife_heavy_realesr_combo_sequential": {
+      "prototype": "tools/rife_realesr_combo.py: RIFE 4.26 Heavy reuse (rife-reuse binary) writes lossless 1080p48 Y4M to disk, then STSR RealESR realtime processes it to 4K48",
+      "shared_reuse_and_streaming_overlap": "NOT IMPLEMENTED",
+      "runs": {
+        "336f": {"rife_wall_secs": 7.107, "rife_output_fps": 47.28, "stsr_preload_actual_secs": 5.062, "stsr_inventory_frames": 288, "stsr_deadline_misses": 0, "stsr_max_delivery_late_ms": 0.016, "stsr_wall_secs": 12.549, "sequential_total_wall_secs": 19.656, "effective_fps": 17.09},
+        "480f": {"rife_wall_secs": 9.404, "rife_output_fps": 51.04, "stsr_preload_actual_secs": 6.027, "stsr_inventory_frames": 480, "stsr_deadline_misses": 0, "stsr_max_delivery_late_ms": 0.054, "stsr_wall_secs": 16.521, "sequential_total_wall_secs": 25.925, "effective_fps": 18.51},
+        "720f": {"rife_wall_secs": 16.847, "rife_output_fps": 42.74, "stsr_preload_actual_secs": 6.283, "stsr_inventory_frames": 480, "stsr_deadline_misses": 0, "stsr_max_delivery_late_ms": 0.012, "stsr_wall_secs": 22.429, "sequential_total_wall_secs": 39.275, "effective_fps": 18.33, "stsr_compute_frames": 320}
+      },
+      "rife_no_disk_720f": {"output_frames": 720, "wall_secs": 11.543, "fps": 62.37, "source_frames": 361, "full_reuse_pairs": 152, "work_ratio": 0.059, "report": "realtime/combo/rife720_nul.json"},
+      "verdict": "Both stages individually meet 48fps cadence in tested slices, but sequential file-based stacked pipeline is ~54ms/output frame and has no shared reuse or overlap. Online 1080p24->2160p48 combo is NOT achieved yet."
+    },
+    "evidence": [
+      "realtime/fps_sweep/",
+      "realtime/hybrid_dynamic/accepted_summary.json",
+      "realtime/combo/accepted_summary.json",
+      "REALTIME.md",
+      "STSR-v6.md Round 31"
+    ]
+  },
+  "round32_online_rife_realesr_pipe": {
+    "prototype": "--rife-combo --rife-combo-exe: STSR decoder bridge spawns rife-reuse enhance.exe and parses YUV4MPEG2 C444p16 from stdout pipe directly into RawWindow; no intermediate disk",
+    "shared_reuse_signal": "rife-reuse emits per-frame Y4M tags KTYPE=ORIG|XREUSE_FULL|XREUSE_RECOMPUTE (RIFE_COMBO_TAGS=1); STSR bridge parses them and for XREUSE_FULL copies planning luma from two output positions earlier, skipping luma remap. Planner/GPU reuse is still independently decided by STSR (full alias-output bypass not implemented).",
+    "shared_reuse_runs": {
+      "336f_pre6": {"deadline_misses": 0, "max_delivery_late_ms": 0.001, "preload_actual_secs": 8.329, "wall_secs": 15.712, "hints": {"orig": 170, "full": 94, "recompute": 72, "luma_remaps_skipped": 94}},
+      "1200f_pre10": {"deadline_misses": 0, "max_delivery_late_ms": 0.204, "preload_actual_secs": 11.699, "inventory": 480, "wall_secs": 37.219, "rife_stage_fps": 39.2, "hints": {"orig": 605, "full": 285, "recompute": 310, "luma_remaps_skipped": 285}}
+    },
+    "runs": {
+      "336f_pre6": {"preload_actual_secs": 8.371, "inventory": 288, "start_latency_secs": 8.44, "deadline_misses": 0, "max_delivery_late_ms": 0.025, "wall_secs": 15.75, "rife_stage_fps": 37.77},
+      "480f_pre10": {"preload_actual_secs": 12.373, "inventory": 480, "start_latency_secs": 12.438, "deadline_misses": 0, "max_delivery_late_ms": 0.005, "wall_secs": 22.74, "rife_stage_fps": 39.85},
+      "720f_pre10": {"preload_actual_secs": 12.32, "inventory": 480, "start_latency_secs": 12.387, "deadline_misses": 0, "max_delivery_late_ms": 0.019, "wall_secs": 27.9, "rife_stage_fps": 36.89},
+      "960f_pre10": {"preload_actual_secs": 12.627, "inventory": 480, "start_latency_secs": 12.693, "deadline_misses": 0, "max_delivery_late_ms": 0.064, "wall_secs": 33.16, "rife_stage_fps": 33.58},
+      "1200f_pre10": {"preload_actual_secs": 12.31, "inventory": 480, "start_latency_secs": 12.373, "deadline_misses": 0, "max_delivery_late_ms": 0.003, "wall_secs": 37.82, "rife_stage_fps": 38.45, "compute_frames": 400, "anchor_frames": 9},
+      "1440f_pre10_fail": {"preload_actual_secs": 12.317, "inventory": 480, "start_latency_secs": 12.384, "deadline_misses": 272, "max_delivery_late_ms": 4854.133, "wall_secs": 44.01, "rife_stage_fps": 35.5},
+      "1440f_pre10_moe_dynamic_fail": {"start_latency_secs": 11.451, "deadline_misses": 393, "max_delivery_late_ms": 7006.201, "wall_secs": 45.14, "hybrid_frames": 20, "compute_frames": 623, "real_esr_scheduled_coverage": 0.986, "real_esr_compute_frame_coverage": 0.968, "hybrid_shader_secs": 4.39}
+    },
+    "verdict": "Online 48fps combo passes through 1200 output frames (25s playback) with 0 misses and fails at 1440 frames (30s). Explicit shared reuse metadata/zero-change signal between RIFE and STSR remains unimplemented; goal not fully complete.",
+    "evidence": ["realtime/combo_online/accepted_summary.json", "REALTIME.md Round 32", "STSR-v6.md Round 32"]
+  }
+}

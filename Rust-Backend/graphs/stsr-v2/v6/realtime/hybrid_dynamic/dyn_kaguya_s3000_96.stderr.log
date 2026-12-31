@@ -1,0 +1,14 @@
+Vulkan device: AMD Radeon 780M Graphics
+Sparse texture engine: AMD WIDE64 FP16/32, 1920×1080 → 3840×2160, 18px halo, full model 18 layers
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+STSR stream pipeline: window=24 frames=96 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+HYBRID dynamic win=0 frames=24 picked=3 budget_ms=400.0 predicted_after_ms=969.5 hybrid_cost_ms=201.8 real_scale=1.000
+HYBRID fit win=0 main_ms=1094.9 hybrid_ms=663.2 real_ms=431.6 proxy_ms=364.1 observed_scale=1.185 ewma_scale=1.093
+HYBRID dynamic win=24 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=932.7 hybrid_cost_ms=201.8 real_scale=1.093
+HYBRID fit win=24 main_ms=1038.4 hybrid_ms=0.0 real_ms=1038.4 proxy_ms=853.6 observed_scale=1.216 ewma_scale=1.155
+HYBRID dynamic win=48 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=1030.7 hybrid_cost_ms=201.8 real_scale=1.155
+HYBRID fit win=48 main_ms=1021.0 hybrid_ms=0.0 real_ms=1021.0 proxy_ms=892.7 observed_scale=1.144 ewma_scale=1.149
+HYBRID dynamic win=72 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=771.7 hybrid_cost_ms=201.8 real_scale=1.149
+HYBRID fit win=72 main_ms=776.3 hybrid_ms=0.0 real_ms=776.3 proxy_ms=671.6 observed_scale=1.156 ewma_scale=1.153
+STSR stream summary: frames=96 windows=4 window_frames=24 reuse_hit=94.656% compute_frames=33 warp_frames=0 anchors=3 rects=103 physical_work=8.888% e2e=28.334s fps=3.409 process=28.159s engine_init=0.172s decode=1.076s planner_total=0.291s planner_over_wall=0.01032 first_plan_latency=0.605s exposed_preprocess_fraction=0.02149 first_window=24 assemble=0.312s warp=0.000s write=0.089s

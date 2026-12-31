@@ -1,0 +1,36 @@
+{
+  "model": "vmaf_v1.0.16_1d5h_2160.json",
+  "backend": "Vulkan compute PSNR (P010 10-bit; sample-weighted YUV420)",
+  "by_parity": {
+    "all": {
+      "frames": 2880,
+      "psnr_overall_db": 44.9309,
+      "psnr_mean_frame_db": 53.4539,
+      "psnr_min_frame_db": 26.9128,
+      "vmaf_mean": 90.8042,
+      "vmaf_harmonic": 87.8165,
+      "vmaf_min": 23.0059,
+      "vmaf_below_95": 982
+    },
+    "orig_even": {
+      "frames": 1440,
+      "psnr_overall_db": 47.4088,
+      "psnr_mean_frame_db": 59.5298,
+      "psnr_min_frame_db": 26.9128,
+      "vmaf_mean": 97.6447,
+      "vmaf_harmonic": 96.263,
+      "vmaf_min": 23.0059,
+      "vmaf_below_95": 178
+    },
+    "inserted_odd": {
+      "frames": 1440,
+      "psnr_overall_db": 43.363,
+      "psnr_mean_frame_db": 47.3781,
+      "psnr_min_frame_db": 30.9986,
+      "vmaf_mean": 83.9637,
+      "vmaf_harmonic": 80.7327,
+      "vmaf_min": 30.6203,
+      "vmaf_below_95": 804
+    }
+  }
+}

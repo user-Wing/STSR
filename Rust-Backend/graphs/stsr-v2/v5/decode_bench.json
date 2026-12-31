@@ -1,0 +1,30 @@
+{
+  "clip": "VCB Liz to Aoi Tori [Ma10p_1080p] HEVC Main10 yuv420p10le 1920x1080 24000/1001 fps",
+  "host": "Ryzen 7 7840HS / Radeon 780M / Windows x64, FFmpeg 9.1-dev full build",
+  "decoder_null_1200_frames": {
+    "note": "ffmpeg -map 0:V:0 -frames:v 1200 -f null -, no pixel download or conversion measured",
+    "software_threads16_fps": 627.1,
+    "d3d11va_fps": 710.2,
+    "d3d11va_output_d3d11_fps": 728.0,
+    "d3d12va_fps": 696.4,
+    "vulkan_fps": 651.9,
+    "amf_generic_fps": 596.2,
+    "qsv": "unavailable on AMD: failed to find D3D11VA adapter vendor 0x8086",
+    "nvdec_cuda": "unavailable: cannot load nvcuda.dll (no NVIDIA device)",
+    "dxva2": "device creation failed on this driver",
+    "hevc_amf_direct": "native crash 0xC0000005 on this FFmpeg build; generic -hwaccel amf works"
+  },
+  "full_planner_pipe_1200_frames": {
+    "software_gray10_pipe_fps": 204.7,
+    "d3d11va_gray10_pipe_fps": 190.8,
+    "d3d11va_p010_pipe_fps": 119.4,
+    "d3d11va_nv12_pipe_fps": 200.9,
+    "d3d11va_zscale_yuv444p16_pipe_600_frames_fps": 64.9,
+    "raw_pipe_throughput_mb_s": 800,
+    "conclusion": "720-780p decoder core exceeds 600 fps with sustained 1200 frames; current STSR planner bottleneck is raw 10-bit 1080p transfer/conversion over Windows stdout pipe, not HEVC entropy decode."
+  },
+  "color_conversion_without_pipe_600_frames": {
+    "d3d11va_zscale_yuv444p16_null_fps": 457.6,
+    "software_threads16_zscale_yuv444p16_null_fps": 498.2
+  }
+}

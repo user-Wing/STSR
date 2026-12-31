@@ -1,0 +1,107 @@
+use crate::{Args, video::Source};
+use anyhow::{Context, Result, ensure};
+use libloading::Library;
+use std::{
+    ffi::c_void,
+    os::windows::io::{AsRawHandle, OwnedHandle},
+    path::Path,
+};
+use windows::{
+    Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Resource},
+    core::Interface,
+};
+
+type Ptr = *mut c_void;
+type Open = unsafe extern "C" fn(Ptr, *const Ptr, u32, u32, u32, u32, u32, u32) -> Ptr;
+type OpenVulkan =
+    unsafe extern "C" fn(*const u8, *const Ptr, *const u64, u32, u32, u32, u32, u32, u32) -> Ptr;
+type SendFrame = unsafe extern "C" fn(Ptr, i32) -> i32;
+type Close = unsafe extern "C" fn(Ptr);
+
+pub struct Encoder {
+    _library: Library,
+    instance: Ptr,
+    send: SendFrame,
+    close: Close,
+}
+
+impl Encoder {
+    pub fn open(
+        path: &Path,
+        device: &ID3D12Device,
+        buffers: &[ID3D12Resource],
+        source: &Source,
+        opt: &Args,
+    ) -> Result<Self> {
+        let slots = [buffers[0].as_raw(), buffers[1].as_raw()];
+        Self::load(path, |lib| unsafe {
+            let open = lib.get::<Open>(b"open_encoder")?;
+            Ok(open(
+                device.as_raw(),
+                slots.as_ptr(),
+                source.w as u32 * 2,
+                source.h as u32 * 2,
+                source.fps[0],
+                source.fps[1],
+                opt.nvenc_preset.into(),
+                opt.nvenc_cq.into(),
+            ))
+        })
+    }
+
+    pub fn open_vulkan(
+        path: &Path,
+        luid: [u8; 8],
+        handles: [OwnedHandle; 2],
+        sizes: [u64; 2],
+        source: &Source,
+        opt: &Args,
+    ) -> Result<Self> {
+        let slots = handles.each_ref().map(AsRawHandle::as_raw_handle);
+        Self::load(path, |lib| unsafe {
+            let open = lib
+                .get::<OpenVulkan>(b"open_vulkan_encoder")
+                .context("Need encode.dll with Vulkan support")?;
+            Ok(open(
+                luid.as_ptr(),
+                slots.as_ptr(),
+                sizes.as_ptr(),
+                source.w as u32 * 2,
+                source.h as u32 * 2,
+                source.fps[0],
+                source.fps[1],
+                opt.nvenc_preset.into(),
+                opt.nvenc_cq.into(),
+            ))
+        })
+    }
+
+    fn load(path: &Path, init: impl FnOnce(&Library) -> Result<Ptr>) -> Result<Self> {
+        unsafe {
+            let lib = Library::new(path.join("encode.dll"))
+                .context("Need linalg/encode.dll, FFmpeg avcodec-63/avutil-61 and NVIDIA driver")?;
+            let send = *lib.get::<SendFrame>(b"send_frame")?;
+            let close = *lib.get::<Close>(b"close_encoder")?;
+            let instance = init(&lib)?;
+            ensure!(!instance.is_null(), "Cannot initialize GPU AV1 encoder");
+            Ok(Self {
+                _library: lib,
+                instance,
+                send,
+                close,
+            })
+        }
+    }
+    pub fn send(&mut self, slot: i32) -> Result<()> {
+        ensure!(
+            unsafe { (self.send)(self.instance, slot) } == 0,
+            "NVENC output failed"
+        );
+        Ok(())
+    }
+}
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        unsafe { (self.close)(self.instance) }
+    }
+}

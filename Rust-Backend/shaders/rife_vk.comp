@@ -1,0 +1,623 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : enable
+
+// Native Vulkan RIFE 4.26 Heavy kernels.
+// Features and weights are f16 HWC; convolutions accumulate in f32.
+
+#if defined(K_CONV1) || defined(K_CONV2)
+#ifdef K_CONV1
+#define IW 18
+#define IH 10
+#define SXEL (18*10*16)
+#define STEP 1
+#else
+#define IW 33
+#define IH 17
+#define SXEL (33*17*16)
+#define STEP 2
+#endif
+layout(local_size_x=256) in;
+layout(std430,binding=0) readonly buffer X { float16_t x[]; };
+layout(std430,binding=1) readonly buffer WT { float16_t w[]; };
+layout(std430,binding=2) readonly buffer P { float p[]; };
+layout(std430,binding=3) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC {
+    uint W, H, Cin, Cout, flags, w_off, p_off, beta_off, Win, Hin;
+};
+shared float16_t sx[SXEL];
+shared f16vec4 sw4[9*16*8];
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    uint g = tid & 7u; // 4-channel group, 0..7 -> 32 output channels
+    uint pbase = tid >> 3; // 0..31 pixel within a 128-pixel tile pass
+    int ix0 = int(gl_WorkGroupID.x * 16u) * STEP - 1;
+    int iy0 = int(gl_WorkGroupID.y * 8u) * STEP - 1;
+    uint ocb = gl_WorkGroupID.z * 32u;
+    vec4 acc[4];
+    [[unroll]] for (int r = 0; r < 4; r++) acc[r] = vec4(0.0);
+    for (uint cb = 0; cb < Cin; cb += 16) {
+        for (uint idx = tid; idx < uint(SXEL); idx += 256u) {
+            uint ci = idx & 15u;
+            uint pix = idx >> 4;
+            uint py = pix / IW;
+            uint px = pix % IW;
+            int gx = ix0 + int(px);
+            int gy = iy0 + int(py);
+            float16_t v = float16_t(0.0);
+            if (gx >= 0 && gx < int(Win) && gy >= 0 && gy < int(Hin) && cb + ci < Cin) {
+                v = x[(uint(gy) * Win + uint(gx)) * Cin + cb + ci];
+            }
+            sx[idx] = v;
+        }
+        for (uint idx = tid; idx < 9u * 16u * 8u; idx += 256u) {
+            uint g0 = idx & 7u;
+            uint ci = (idx >> 3) & 15u;
+            uint k = idx >> 7;
+            f16vec4 v = f16vec4(0.0);
+            uint oc = ocb + g0 * 4u;
+            if (cb + ci < Cin) {
+                uint wb = w_off + ((k * Cin + cb + ci) * Cout + oc);
+                if (oc + 3u < Cout) {
+                    v = f16vec4(w[wb], w[wb + 1u], w[wb + 2u], w[wb + 3u]);
+                } else if (oc < Cout) {
+                    v.x = w[wb];
+                    if (oc + 1u < Cout) v.y = w[wb + 1u];
+                    if (oc + 2u < Cout) v.z = w[wb + 2u];
+                }
+            }
+            sw4[idx] = v;
+        }
+        barrier();
+        [[unroll]] for (uint k = 0; k < 9; k++) {
+            uint kx = k % 3u;
+            uint ky = k / 3u;
+            uint pix0 = pbase;
+            uint px0 = pix0 & 15u, py0 = pix0 >> 4;
+            uint pix1 = pbase + 32u, px1 = pix1 & 15u, py1 = pix1 >> 4;
+            uint pix2 = pbase + 64u, px2 = pix2 & 15u, py2 = pix2 >> 4;
+            uint pix3 = pbase + 96u, px3 = pix3 & 15u, py3 = pix3 >> 4;
+            uint s0 = ((py0 * STEP + ky) * IW + (px0 * STEP + kx)) * 16u;
+            uint s1 = ((py1 * STEP + ky) * IW + (px1 * STEP + kx)) * 16u;
+            uint s2 = ((py2 * STEP + ky) * IW + (px2 * STEP + kx)) * 16u;
+            uint s3 = ((py3 * STEP + ky) * IW + (px3 * STEP + kx)) * 16u;
+            [[unroll]] for (uint ci = 0; ci < 16; ci++) {
+                if (cb + ci >= Cin) break;
+                vec4 wv = vec4(sw4[(k * 16u + ci) * 8u + g]);
+                acc[0] += float(sx[s0 + ci]) * wv;
+                acc[1] += float(sx[s1 + ci]) * wv;
+                acc[2] += float(sx[s2 + ci]) * wv;
+                acc[3] += float(sx[s3 + ci]) * wv;
+            }
+        }
+        barrier();
+    }
+    [[unroll]] for (int r = 0; r < 4; r++) {
+        uint pix = pbase + 32u * uint(r);
+        uint tx = pix & 15u;
+        uint ty = pix >> 4;
+        uint out_x = gl_WorkGroupID.x * 16u + tx;
+        uint out_y = gl_WorkGroupID.y * 8u + ty;
+        if (out_x < W && out_y < H) {
+            uint base = (out_y * W + out_x) * Cout + ocb + g * 4u;
+            vec4 z = acc[r] + vec4(p[p_off + ocb + g * 4u], p[p_off + ocb + g * 4u + 1u], p[p_off + ocb + g * 4u + 2u], p[p_off + ocb + g * 4u + 3u]);
+            if ((flags & 4u) != 0u) {
+                vec4 beta = vec4(p[beta_off + ocb + g * 4u], p[beta_off + ocb + g * 4u + 1u], p[beta_off + ocb + g * 4u + 2u], p[beta_off + ocb + g * 4u + 3u]);
+                vec4 res = vec4(x[base], x[base + 1u], x[base + 2u], x[base + 3u]);
+                z = z * beta + res;
+            }
+            if ((flags & 2u) != 0u) z = max(z, vec4(0.0)) + min(z, vec4(0.0)) * 0.2;
+            uint oc = ocb + g * 4u;
+            if (oc + 3u < Cout) {
+                y[base] = float16_t(z.x);
+                y[base + 1u] = float16_t(z.y);
+                y[base + 2u] = float16_t(z.z);
+                y[base + 3u] = float16_t(z.w);
+            } else {
+                if (oc < Cout) y[base] = float16_t(z.x);
+                if (oc + 1u < Cout) y[base + 1u] = float16_t(z.y);
+                if (oc + 2u < Cout) y[base + 2u] = float16_t(z.z);
+            }
+        }
+    }
+}
+
+#elif defined(K_DECONV)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer X { float16_t x[]; };
+layout(std430,binding=1) readonly buffer WT { float16_t w[]; };
+layout(std430,binding=2) readonly buffer P { float p[]; };
+layout(std430,binding=3) writeonly buffer Y { f16vec4 y[]; };
+layout(push_constant) uniform PC { uint in_w, in_h, cin, cout, w_off, p_off; };
+shared f16vec4 sw4[16 * 16 * 4];
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    for (uint idx = lane; idx < 16u * 16u * 4u; idx += 64u) {
+        uint cg = idx & 3u;
+        uint ci = (idx >> 2) & 15u;
+        uint k = idx >> 6;
+        uint wb = w_off + ((k * 16u + ci) * 16u + cg * 4u);
+        sw4[idx] = f16vec4(w[wb], w[wb + 1u], w[wb + 2u], w[wb + 3u]);
+    }
+    barrier();
+    uint cg = lane & 3u;
+    uint p_local = lane >> 2;
+    uint out_w = in_w * 2u;
+    uint out_h = in_h * 2u;
+    uint total = out_w * out_h;
+    uint gid = gl_WorkGroupID.x;
+    for (uint it = 0; it < 8u; it++) {
+        uint px = (gid * 8u + it) * 16u + p_local;
+        if (px >= total) break;
+        uint ox = px % out_w;
+        uint oy = px / out_w;
+        vec4 acc = vec4(0.0);
+        uint ky0 = (oy + 1u) & 1u;
+        uint kx0 = (ox + 1u) & 1u;
+        for (uint my = 0; my < 2; my++) {
+            uint ky = ky0 + 2u * my;
+            int iy = (int(oy) + 1 - int(ky)) / 2;
+            if (iy < 0 || iy >= int(in_h)) continue;
+            for (uint mx = 0; mx < 2; mx++) {
+                uint kx = kx0 + 2u * mx;
+                int ix = (int(ox) + 1 - int(kx)) / 2;
+                if (ix < 0 || ix >= int(in_w)) continue;
+                for (uint ci = 0; ci < cin; ci++) {
+                    float xv = float(x[(uint(iy) * in_w + uint(ix)) * cin + ci]);
+                    acc += xv * vec4(sw4[((ky * 4u + kx) * 16u + ci) * 4u + cg]);
+                }
+            }
+        }
+        y[px * 4u + cg] = f16vec4(
+            acc.x + p[p_off + cg * 4u],
+            acc.y + p[p_off + cg * 4u + 1u],
+            acc.z + p[p_off + cg * 4u + 2u],
+            acc.w + p[p_off + cg * 4u + 3u]);
+    }
+}
+
+#elif defined(K_DECONV4)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer X { float16_t x[]; };
+layout(std430,binding=1) readonly buffer WT { float16_t w[]; };
+layout(std430,binding=2) readonly buffer P { float p[]; };
+layout(std430,binding=3) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint in_w, in_h, cin, cout, w_off, p_off; };
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint co = lane & 3u;
+    uint p_local = lane >> 2;
+    uint out_w = in_w * 2u;
+    uint out_h = in_h * 2u;
+    uint total = out_w * out_h;
+    uint gid = gl_WorkGroupID.x;
+    for (uint it = 0; it < 8u; it++) {
+        uint px = (gid * 8u + it) * 16u + p_local;
+        if (px >= total) break;
+        uint ox = px % out_w;
+        uint oy = px / out_w;
+        float acc = 0.0;
+        uint ky0 = (oy + 1u) & 1u;
+        uint kx0 = (ox + 1u) & 1u;
+        for (uint my = 0; my < 2; my++) {
+            uint ky = ky0 + 2u * my;
+            int iy = (int(oy) + 1 - int(ky)) / 2;
+            if (iy < 0 || iy >= int(in_h)) continue;
+            for (uint mx = 0; mx < 2; mx++) {
+                uint kx = kx0 + 2u * mx;
+                int ix = (int(ox) + 1 - int(kx)) / 2;
+                if (ix < 0 || ix >= int(in_w)) continue;
+                for (uint ci = 0; ci < cin; ci++) {
+                    float xv = float(x[(uint(iy) * in_w + uint(ix)) * cin + ci]);
+                    acc += xv * float(w[w_off + (((ky * 4u + kx) * cin + ci) * cout) + co]);
+                }
+            }
+        }
+        y[px * cout + co] = float16_t(acc + p[p_off + co]);
+    }
+}
+
+#elif defined(K_PS)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer X { float16_t x[]; };
+layout(std430,binding=1) readonly buffer WT { float16_t w[]; };
+layout(std430,binding=2) readonly buffer P { float p[]; };
+layout(std430,binding=3) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint out_w, out_h, cin, w_off, p_off; };
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint p_local = lane >> 4;
+    uint c13 = lane & 15u;
+    if (c13 >= 13u) return;
+    uint sw = out_w / 4u;
+    uint sh = out_h / 4u;
+    uint total = out_w * out_h;
+    uint gid = gl_WorkGroupID.x;
+    for (uint it = 0; it < 8u; it++) {
+        uint px = (gid * 8u + it) * 4u + p_local;
+        if (px >= total) break;
+        uint gx = px % out_w;
+        uint gy = px / out_w;
+        uint ox = gx >> 1;
+        uint oy = gy >> 1;
+        uint py = gy & 1u;
+        uint pxs = gx & 1u;
+        uint co = c13 * 4u + py * 2u + pxs;
+        float acc = 0.0;
+        uint ky0 = (oy + 1u) & 1u;
+        uint kx0 = (ox + 1u) & 1u;
+        for (uint my = 0; my < 2; my++) {
+            uint ky = ky0 + 2u * my;
+            int iy = (int(oy) + 1 - int(ky)) / 2;
+            if (iy < 0 || iy >= int(sh)) continue;
+            for (uint mx = 0; mx < 2; mx++) {
+                uint kx = kx0 + 2u * mx;
+                int ix = (int(ox) + 1 - int(kx)) / 2;
+                if (ix < 0 || ix >= int(sw)) continue;
+                for (uint ci = 0; ci < cin; ci++) {
+                    float xv = float(x[(uint(iy) * sw + uint(ix)) * cin + ci]);
+                    acc += xv * float(w[w_off + (((ky * 4u + kx) * cin + ci) * 52u) + co]);
+                }
+            }
+        }
+        y[px * 13u + c13] = float16_t(acc + p[p_off + co]);
+    }
+}
+
+#elif defined(K_RESIZE)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer X { float16_t x[]; };
+layout(std430,binding=1) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint in_w, in_h, out_w, out_h; };
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint total = out_w * out_h * 13u;
+    if (idx >= total) return;
+    uint px = idx / 13u;
+    uint c = idx - px * 13u;
+    uint gx = px % out_w;
+    uint gy = px / out_w;
+    float sx = clamp((float(gx) + 0.5) * float(in_w) / float(out_w) - 0.5, 0.0, float(in_w - 1u));
+    float sy = clamp((float(gy) + 0.5) * float(in_h) / float(out_h) - 0.5, 0.0, float(in_h - 1u));
+    uint x0 = uint(floor(sx)), y0 = uint(floor(sy));
+    uint x1 = min(x0 + 1u, in_w - 1u), y1 = min(y0 + 1u, in_h - 1u);
+    float fx = sx - float(x0), fy = sy - float(y0);
+    float a = float(x[(y0 * in_w + x0) * 13u + c]);
+    float b = float(x[(y0 * in_w + x1) * 13u + c]);
+    float d = float(x[(y1 * in_w + x0) * 13u + c]);
+    float e = float(x[(y1 * in_w + x1) * 13u + c]);
+    y[idx] = float16_t(mix(mix(a, b, fx), mix(d, e, fx), fy));
+}
+
+#elif defined(K_COMPOSE0)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer A { float16_t a[]; };
+layout(std430,binding=1) readonly buffer B { float16_t b[]; };
+layout(std430,binding=2) readonly buffer C { float16_t c[]; };
+layout(std430,binding=3) readonly buffer D { float16_t d[]; };
+layout(std430,binding=4) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint out_w, out_h, src_w, src_h; float t; uint F; };
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint tot = 7u + 2u * F;
+    if (lane >= tot) return;
+    uint total = out_w * out_h;
+    uint gid = gl_WorkGroupID.x;
+    for (uint it = 0; it < 16u; it++) {
+        uint px = gid * 16u + it;
+        if (px >= total) break;
+        uint gx = px % out_w;
+        uint gy = px / out_w;
+        float sx = clamp((float(gx) + 0.5) * float(src_w) / float(out_w) - 0.5, 0.0, float(src_w - 1u));
+        float sy = clamp((float(gy) + 0.5) * float(src_h) / float(out_h) - 0.5, 0.0, float(src_h - 1u));
+        uint x0 = uint(floor(sx)), y0 = uint(floor(sy));
+        uint x1 = min(x0 + 1u, src_w - 1u), y1 = min(y0 + 1u, src_h - 1u);
+        float fx = sx - float(x0), fy = sy - float(y0);
+        float v;
+        if (lane < 3u) {
+            uint c0 = lane;
+            v = mix(mix(float(a[(y0 * src_w + x0) * 3u + c0]), float(a[(y0 * src_w + x1) * 3u + c0]), fx), mix(float(a[(y1 * src_w + x0) * 3u + c0]), float(a[(y1 * src_w + x1) * 3u + c0]), fx), fy);
+        } else if (lane < 6u) {
+            uint c0 = lane - 3u;
+            v = mix(mix(float(b[(y0 * src_w + x0) * 3u + c0]), float(b[(y0 * src_w + x1) * 3u + c0]), fx), mix(float(b[(y1 * src_w + x0) * 3u + c0]), float(b[(y1 * src_w + x1) * 3u + c0]), fx), fy);
+        } else if (lane < 6u + F) {
+            uint c0 = lane - 6u;
+            v = mix(mix(float(c[(y0 * src_w + x0) * F + c0]), float(c[(y0 * src_w + x1) * F + c0]), fx), mix(float(c[(y1 * src_w + x0) * F + c0]), float(c[(y1 * src_w + x1) * F + c0]), fx), fy);
+        } else if (lane < 6u + 2u * F) {
+            uint c0 = lane - 6u - F;
+            v = mix(mix(float(d[(y0 * src_w + x0) * F + c0]), float(d[(y0 * src_w + x1) * F + c0]), fx), mix(float(d[(y1 * src_w + x0) * F + c0]), float(d[(y1 * src_w + x1) * F + c0]), fx), fy);
+        } else {
+            v = t;
+        }
+        y[px * tot + lane] = float16_t(v);
+    }
+}
+
+#elif defined(K_COMPOSE)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer A { float16_t a[]; };
+layout(std430,binding=1) readonly buffer B { float16_t b[]; };
+layout(std430,binding=2) readonly buffer C { float16_t c[]; };
+layout(std430,binding=3) readonly buffer D { float16_t d[]; };
+layout(std430,binding=4) readonly buffer E { float e[]; };
+layout(std430,binding=5) readonly buffer FB { float16_t f[]; };
+layout(std430,binding=6) readonly buffer G { float g[]; };
+layout(std430,binding=7) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint out_w, out_h, src_w, src_h; float t; uint F; };
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint tot = 20u + 2u * F;
+    if (lane >= tot) return;
+    uint total = out_w * out_h;
+    uint gid = gl_WorkGroupID.x;
+    float inv_scale = float(out_w) / float(src_w);
+    for (uint it = 0; it < 16u; it++) {
+        uint px = gid * 16u + it;
+        if (px >= total) break;
+        uint gx = px % out_w;
+        uint gy = px / out_w;
+        float sx = clamp((float(gx) + 0.5) * float(src_w) / float(out_w) - 0.5, 0.0, float(src_w - 1u));
+        float sy = clamp((float(gy) + 0.5) * float(src_h) / float(out_h) - 0.5, 0.0, float(src_h - 1u));
+        uint x0 = uint(floor(sx)), y0 = uint(floor(sy));
+        uint x1 = min(x0 + 1u, src_w - 1u), y1 = min(y0 + 1u, src_h - 1u);
+        float fx = sx - float(x0), fy = sy - float(y0);
+        float v;
+        if (lane < 3u) {
+            uint c0 = lane;
+            v = mix(mix(float(a[(y0 * src_w + x0) * 3u + c0]), float(a[(y0 * src_w + x1) * 3u + c0]), fx), mix(float(a[(y1 * src_w + x0) * 3u + c0]), float(a[(y1 * src_w + x1) * 3u + c0]), fx), fy);
+        } else if (lane < 6u) {
+            uint c0 = lane - 3u;
+            v = mix(mix(float(b[(y0 * src_w + x0) * 3u + c0]), float(b[(y0 * src_w + x1) * 3u + c0]), fx), mix(float(b[(y1 * src_w + x0) * 3u + c0]), float(b[(y1 * src_w + x1) * 3u + c0]), fx), fy);
+        } else if (lane < 6u + F) {
+            uint c0 = lane - 6u;
+            v = mix(mix(float(c[(y0 * src_w + x0) * F + c0]), float(c[(y0 * src_w + x1) * F + c0]), fx), mix(float(c[(y1 * src_w + x0) * F + c0]), float(c[(y1 * src_w + x1) * F + c0]), fx), fy);
+        } else if (lane < 6u + 2u * F) {
+            uint c0 = lane - 6u - F;
+            v = mix(mix(float(d[(y0 * src_w + x0) * F + c0]), float(d[(y0 * src_w + x1) * F + c0]), fx), mix(float(d[(y1 * src_w + x0) * F + c0]), float(d[(y1 * src_w + x1) * F + c0]), fx), fy);
+        } else if (lane < 7u + 2u * F) {
+            v = t;
+        } else if (lane < 8u + 2u * F) {
+            v = mix(mix(e[y0 * src_w + x0], e[y0 * src_w + x1], fx), mix(e[y1 * src_w + x0], e[y1 * src_w + x1], fx), fy);
+        } else if (lane < 16u + 2u * F) {
+            uint c0 = lane - 8u - 2u * F;
+            v = mix(mix(float(f[(y0 * src_w + x0) * 8u + c0]), float(f[(y0 * src_w + x1) * 8u + c0]), fx), mix(float(f[(y1 * src_w + x0) * 8u + c0]), float(f[(y1 * src_w + x1) * 8u + c0]), fx), fy);
+        } else {
+            uint c0 = lane - 16u - 2u * F;
+            v = mix(mix(g[(y0 * src_w + x0) * 4u + c0], g[(y0 * src_w + x1) * 4u + c0], fx), mix(g[(y1 * src_w + x0) * 4u + c0], g[(y1 * src_w + x1) * 4u + c0], fx), fy) * inv_scale;
+        }
+        y[px * tot + lane] = float16_t(v);
+    }
+}
+
+#elif defined(K_COMPOSE1)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer A { float16_t a[]; };
+layout(std430,binding=1) readonly buffer B { float16_t b[]; };
+layout(std430,binding=2) readonly buffer C { float16_t c[]; };
+layout(std430,binding=3) readonly buffer D { float16_t d[]; };
+layout(std430,binding=4) readonly buffer E { float e[]; };
+layout(std430,binding=5) readonly buffer FB { float16_t f[]; };
+layout(std430,binding=6) readonly buffer G { float g[]; };
+layout(std430,binding=7) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint out_w, out_h, src_w, src_h; float t; uint F; };
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint tot = 20u + 2u * F;
+    if (lane >= tot) return;
+    uint total = out_w * out_h;
+    uint gid = gl_WorkGroupID.x;
+    for (uint it = 0; it < 16u; it++) {
+        uint px = gid * 16u + it;
+        if (px >= total) break;
+        float16_t v;
+        if (lane < 3u) v = a[px * 3u + lane];
+        else if (lane < 6u) v = b[px * 3u + lane - 3u];
+        else if (lane < 6u + F) v = c[px * F + lane - 6u];
+        else if (lane < 6u + 2u * F) v = d[px * F + lane - 6u - F];
+        else if (lane < 7u + 2u * F) v = float16_t(t);
+        else if (lane < 8u + 2u * F) v = float16_t(e[px]);
+        else if (lane < 16u + 2u * F) v = f[px * 8u + lane - 8u - 2u * F];
+        else v = float16_t(g[px * 4u + lane - 16u - 2u * F]);
+        y[px * tot + lane] = v;
+    }
+}
+
+#elif defined(K_WARP)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer X { float16_t x[]; };
+layout(std430,binding=1) readonly buffer FL { float fl[]; };
+layout(std430,binding=2) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint W, H, C, flow_off; };
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint total = W * H * C;
+    if (idx >= total) return;
+    uint pix = idx / C;
+    uint c = idx - pix * C;
+    uint px = pix % W;
+    uint py = pix / W;
+    float dx = fl[pix * 4u + flow_off];
+    float dy = fl[pix * 4u + flow_off + 1u];
+    float sx = clamp(float(px) + dx, 0.0, float(W - 1u));
+    float sy = clamp(float(py) + dy, 0.0, float(H - 1u));
+    uint x0 = uint(floor(sx)), y0 = uint(floor(sy));
+    uint x1 = min(x0 + 1u, W - 1u), y1 = min(y0 + 1u, H - 1u);
+    float fx = sx - float(x0), fy = sy - float(y0);
+    float a = float(x[(y0 * W + x0) * C + c]);
+    float b = float(x[(y0 * W + x1) * C + c]);
+    float d = float(x[(y1 * W + x0) * C + c]);
+    float e = float(x[(y1 * W + x1) * C + c]);
+    y[idx] = float16_t(mix(mix(a, b, fx), mix(d, e, fx), fy));
+}
+
+#elif defined(K_EXTRACT)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer T { float16_t tmp[]; };
+layout(std430,binding=1) buffer FL { float fl[]; };
+layout(std430,binding=2) writeonly buffer MK { float mk[]; };
+layout(std430,binding=3) writeonly buffer FT { float16_t ft[]; };
+layout(push_constant) uniform PC { uint W, H, scale, first; };
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint p_local = lane >> 4;
+    uint c = lane & 15u;
+    uint elem = gl_WorkGroupID.x * 8u * 4u + p_local;
+    uint total = W * H;
+    float sc = float(scale);
+    for (uint it = 0; it < 8u; it++, elem += 4u) {
+        if (elem >= total) break;
+        if (c < 13u) {
+            float v = float(tmp[elem * 13u + c]);
+            if (c < 4u) {
+                if (first != 0u) fl[elem * 4u + c] = v * sc;
+                else fl[elem * 4u + c] += v * sc;
+            } else if (c == 4u) {
+                mk[elem] = v;
+            } else {
+                ft[elem * 8u + (c - 5u)] = float16_t(v);
+            }
+        }
+    }
+}
+
+#elif defined(K_FUSE)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer A { float16_t a[]; };
+layout(std430,binding=1) readonly buffer B { float16_t b[]; };
+layout(std430,binding=2) readonly buffer MK { float mk[]; };
+layout(std430,binding=3) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint W, H; };
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint total = W * H * 3u;
+    if (idx >= total) return;
+    uint pix = idx / 3u;
+    float s = 1.0 / (1.0 + exp(-mk[pix]));
+    float u = float(a[idx]);
+    float v = float(b[idx]);
+    y[idx] = float16_t(u * s + v * (1.0 - s));
+}
+
+#elif defined(K_RESIZE_EXTRACT)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer T { float16_t tmp[]; };
+layout(std430,binding=1) buffer FL { float fl[]; };
+layout(std430,binding=2) writeonly buffer MK { float mk[]; };
+layout(std430,binding=3) writeonly buffer FT { float16_t ft[]; };
+layout(push_constant) uniform PC { uint in_w, in_h, out_w, out_h, scale, first; };
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint p_local = lane >> 4;
+    uint c = lane & 15u;
+    if (c >= 13u) return;
+    uint total = out_w * out_h;
+    uint elem = gl_WorkGroupID.x * 32u + p_local;
+    float sc = float(scale);
+    for (uint it = 0; it < 8u; it++, elem += 4u) {
+        if (elem >= total) break;
+        uint gx = elem % out_w;
+        uint gy = elem / out_w;
+        float sx = clamp((float(gx) + 0.5) * float(in_w) / float(out_w) - 0.5, 0.0, float(in_w - 1u));
+        float sy = clamp((float(gy) + 0.5) * float(in_h) / float(out_h) - 0.5, 0.0, float(in_h - 1u));
+        uint x0 = uint(floor(sx)), y0 = uint(floor(sy));
+        uint x1 = min(x0 + 1u, in_w - 1u), y1 = min(y0 + 1u, in_h - 1u);
+        float fx = sx - float(x0), fy = sy - float(y0);
+        float a = float(tmp[(y0 * in_w + x0) * 13u + c]);
+        float b = float(tmp[(y0 * in_w + x1) * 13u + c]);
+        float d = float(tmp[(y1 * in_w + x0) * 13u + c]);
+        float e = float(tmp[(y1 * in_w + x1) * 13u + c]);
+        float v = mix(mix(a, b, fx), mix(d, e, fx), fy);
+        if (c < 4u) {
+            if (first != 0u) fl[elem * 4u + c] = v * sc;
+            else fl[elem * 4u + c] += v * sc;
+        } else if (c == 4u) {
+            mk[elem] = v;
+        } else {
+            ft[elem * 8u + (c - 5u)] = float16_t(v);
+        }
+    }
+}
+
+#elif defined(K_WARP2)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer A { float16_t a[]; };
+layout(std430,binding=1) readonly buffer B { float16_t b[]; };
+layout(std430,binding=2) readonly buffer FL { float fl[]; };
+layout(std430,binding=3) writeonly buffer YA { float16_t ya[]; };
+layout(std430,binding=4) writeonly buffer YB { float16_t yb[]; };
+layout(push_constant) uniform PC { uint W, H, C; };
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint total = W * H * C;
+    if (idx >= total) return;
+    uint pix = idx / C;
+    uint c = idx - pix * C;
+    uint px = pix % W;
+    uint py = pix / W;
+    float dx0 = fl[pix * 4u];
+    float dy0 = fl[pix * 4u + 1u];
+    float sx0 = clamp(float(px) + dx0, 0.0, float(W - 1u));
+    float sy0 = clamp(float(py) + dy0, 0.0, float(H - 1u));
+    uint ax0 = uint(floor(sx0)), ay0 = uint(floor(sy0));
+    uint ax1 = min(ax0 + 1u, W - 1u), ay1 = min(ay0 + 1u, H - 1u);
+    float fx0 = sx0 - float(ax0), fy0 = sy0 - float(ay0);
+    float a00 = float(a[(ay0 * W + ax0) * C + c]);
+    float a01 = float(a[(ay0 * W + ax1) * C + c]);
+    float a10 = float(a[(ay1 * W + ax0) * C + c]);
+    float a11 = float(a[(ay1 * W + ax1) * C + c]);
+    ya[idx] = float16_t(mix(mix(a00, a01, fx0), mix(a10, a11, fx0), fy0));
+    float dx1 = fl[pix * 4u + 2u];
+    float dy1 = fl[pix * 4u + 3u];
+    float sx1 = clamp(float(px) + dx1, 0.0, float(W - 1u));
+    float sy1 = clamp(float(py) + dy1, 0.0, float(H - 1u));
+    uint bx0 = uint(floor(sx1)), by0 = uint(floor(sy1));
+    uint bx1 = min(bx0 + 1u, W - 1u), by1 = min(by0 + 1u, H - 1u);
+    float fx1 = sx1 - float(bx0), fy1 = sy1 - float(by0);
+    float b00 = float(b[(by0 * W + bx0) * C + c]);
+    float b01 = float(b[(by0 * W + bx1) * C + c]);
+    float b10 = float(b[(by1 * W + bx0) * C + c]);
+    float b11 = float(b[(by1 * W + bx1) * C + c]);
+    yb[idx] = float16_t(mix(mix(b00, b01, fx1), mix(b10, b11, fx1), fy1));
+}
+
+#elif defined(K_FUSE_WARP)
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer A { float16_t a[]; };
+layout(std430,binding=1) readonly buffer B { float16_t b[]; };
+layout(std430,binding=2) readonly buffer FL { float fl[]; };
+layout(std430,binding=3) readonly buffer MK { float mk[]; };
+layout(std430,binding=4) writeonly buffer Y { float16_t y[]; };
+layout(push_constant) uniform PC { uint W, H; };
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint total = W * H * 3u;
+    if (idx >= total) return;
+    uint pix = idx / 3u;
+    uint c = idx - pix * 3u;
+    uint px = pix % W;
+    uint py = pix / W;
+    float s = 1.0 / (1.0 + exp(-mk[pix]));
+    float sx0 = clamp(float(px) + fl[pix * 4u], 0.0, float(W - 1u));
+    float sy0 = clamp(float(py) + fl[pix * 4u + 1u], 0.0, float(H - 1u));
+    uint ax0 = uint(floor(sx0)), ay0 = uint(floor(sy0));
+    uint ax1 = min(ax0 + 1u, W - 1u), ay1 = min(ay0 + 1u, H - 1u);
+    float fx0 = sx0 - float(ax0), fy0 = sy0 - float(ay0);
+    float a00 = float(a[(ay0 * W + ax0) * 3u + c]);
+    float a01 = float(a[(ay0 * W + ax1) * 3u + c]);
+    float a10 = float(a[(ay1 * W + ax0) * 3u + c]);
+    float a11 = float(a[(ay1 * W + ax1) * 3u + c]);
+    float v0 = mix(mix(a00, a01, fx0), mix(a10, a11, fx0), fy0);
+    float sx1 = clamp(float(px) + fl[pix * 4u + 2u], 0.0, float(W - 1u));
+    float sy1 = clamp(float(py) + fl[pix * 4u + 3u], 0.0, float(H - 1u));
+    uint bx0 = uint(floor(sx1)), by0 = uint(floor(sy1));
+    uint bx1 = min(bx0 + 1u, W - 1u), by1 = min(by0 + 1u, H - 1u);
+    float fx1 = sx1 - float(bx0), fy1 = sy1 - float(by0);
+    float b00 = float(b[(by0 * W + bx0) * 3u + c]);
+    float b01 = float(b[(by0 * W + bx1) * 3u + c]);
+    float b10 = float(b[(by1 * W + bx0) * 3u + c]);
+    float b11 = float(b[(by1 * W + bx1) * 3u + c]);
+    float v1 = mix(mix(b00, b01, fx1), mix(b10, b11, fx1), fy1);
+    y[idx] = float16_t(v0 * s + v1 * (1.0 - s));
+}
+#endif

@@ -1,0 +1,183 @@
+#version 460
+// Real-ESRGAN Compact 64-channel sparse texture path. One validated rectangular
+// patch is evaluated in-place on full-frame buffers; no model or approximation.
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+
+#define S float16_t
+#define IO uint16_t
+#define CH 64
+
+layout(std430, binding=0) readonly buffer X { S x[]; };
+layout(std430, binding=1) readonly buffer W { S w[]; };
+layout(std430, binding=2) writeonly buffer Y { S y[]; };
+layout(std430, binding=3) readonly buffer P { float p[]; };
+layout(std430, binding=4) readonly buffer InputFrame { IO src[]; };
+layout(std430, binding=5) writeonly buffer OutputFrame { uint dst[]; };
+layout(push_constant) uniform Plan {
+    uint width, height, channels, layer, last, nativeScale, scale, clipInput;
+    uint inX, inY, inStride, inPlane;
+    uint outX, outY, outW, outH;
+    uint validOffX, validOffY, validW, validH;
+} pc;
+
+vec3 rgb(ivec2 at) {
+    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(pc.width, pc.height))))
+        return vec3(0);
+    ivec2 global = at + ivec2(pc.inX, pc.inY);
+    uint globalH = pc.inPlane / pc.inStride;
+    if (any(lessThan(global, ivec2(0))) ||
+        any(greaterThanEqual(global, ivec2(int(pc.inStride), int(globalH)))))
+        return vec3(0);
+    uint j = uint(global.y) * pc.inStride + uint(global.x);
+    uint size = pc.inPlane;
+    vec3 value = vec3(src[j], src[j + size], src[j + size * 2]);
+    vec3 z = (value - vec3(4096., 32768., 32768.)) / vec3(56064., 57344., 57344.);
+    value = vec3(z.x + 1.5748 * z.z,
+                 z.x - .18732427 * z.y - .46812427 * z.z,
+                 z.x + 1.8556 * z.y);
+    return (pc.clipInput & 1u) != 0u ? clamp(value, 0., 1.) : value;
+}
+
+#if defined(CLEAR)
+// Clear only the zero-padding ring of a feature buffer. Varying patch sizes
+// otherwise leave stale interior samples in the next patch's ring.
+layout(local_size_x=64) in;
+void main() {
+    uint stride = pc.width + 2;
+    uint row = stride * 64;
+    uint top = row * 2;
+    uint side = pc.height * 64;
+    uint t = gl_GlobalInvocationID.x;
+    if (t >= top + 2 * side) return;
+    uint at;
+    if (t < row) {
+        at = t;
+    } else if (t < top) {
+        at = (pc.height + 1) * row + (t - row);
+    } else {
+        uint q = t - top;
+        uint half_ = q / side;
+        uint r = q - half_ * side;
+        uint yy = 1 + r / 64;
+        uint cc = r - (r / 64) * 64;
+        at = (yy * stride + (half_ == 0 ? 0 : pc.width + 1)) * 64 + cc;
+    }
+    y[at] = S(0.0);
+}
+#elif defined(HEAD)
+// First layer: gather the RGB patch through shared memory and write HWC features.
+layout(local_size_x=16, local_size_y=16) in;
+shared vec3 patchRgb[54];
+void main() {
+    uint t = gl_LocalInvocationIndex, r = gl_WorkGroupID.y;
+    uint col = gl_WorkGroupID.x * 16 + t / 16, stride = pc.width + 2;
+    uint c = (t % 16) * 4;
+    if (t < 54)
+        patchRgb[t] = rgb(ivec2(int(gl_WorkGroupID.x * 16 + t % 18) - 1,
+                               int(r + t / 18) - 1));
+    barrier();
+    if (col >= pc.width) return;
+    uint param = pc.layer * 32 * CH + c;
+    vec4 acc = vec4(p[param], p[param + 1], p[param + 2], p[param + 3]);
+    for (uint k = 0; k < 9; k++) {
+        vec3 a = patchRgb[t / 16 + k % 3 + 18 * (k / 3)];
+        for (uint i = 0; i < 3; i++) {
+            float b = a[i];
+            uint idx = ((pc.layer * 9 + k) * CH + i) * CH + c;
+            acc += b * vec4(w[idx], w[idx + 1], w[idx + 2], w[idx + 3]);
+        }
+    }
+    uint off = ((r + 1) * stride + col + 1) * CH + c;
+    for (uint i = 0; i < 4; i++) {
+        float z = acc[i];
+        if (pc.layer != pc.last && z < 0.) z *= p[param + 16 * CH + i];
+        y[off + i] = S(z);
+    }
+}
+#elif defined(TAIL)
+// Last layer, native 4x pixel shuffle, bicubic 2x center sampling, BT.709
+// residual and 10-bit P010 packing. The output rectangle is expressed in
+// global full-frame coordinates, while feature coordinates stay patch-local.
+layout(local_size_x=16, local_size_y=4) in;
+shared vec3 block[66 * 18];
+
+vec3 recover(ivec2 xy) {
+    xy = clamp(xy, ivec2(0), ivec2(pc.width, pc.height) * int(pc.nativeScale) - 1);
+    uvec2 q = uvec2(xy) / pc.nativeScale;
+    uvec2 sub = uvec2(xy) % pc.nativeScale;
+    uint at = ((q.y + 1) * (pc.width + 2) + q.x + 1) * CH +
+              sub.y * pc.nativeScale + sub.x;
+    uint step = pc.nativeScale * pc.nativeScale;
+    return rgb(ivec2(q)) + vec3(x[at], x[at + step], x[at + step * 2]);
+}
+float cubic(float t) {
+    t = abs(t);
+    return t < 1. ? ((1.25 * t - 2.25) * t * t + 1.)
+                  : (((-.75 * t + 3.75) * t - 6.) * t + 3.);
+}
+vec3 code(vec3 a) {
+    float l = dot(a, vec3(.2126, .7152, .0722));
+    return vec3(16. + 219. * l, 128. + (224. / 1.8556) * (a.b - l),
+                128. + (224. / 1.5748) * (a.r - l));
+}
+uint pair(vec2 a, float mul) {
+    uvec2 q = uvec2(roundEven(clamp(a * mul, 0., 256. * mul - 1.)));
+    return q.x | (q.y << 16);
+}
+void main() {
+    uvec2 pos = gl_GlobalInvocationID.xy;
+    vec3 value[4];
+    if (pc.nativeScale == 2) {
+        // Native-2 models already produce the requested 2x grid. Read each
+        // 2x2 pixel-shuffle cell directly from the 18-pixel conv halo; no
+        // 4-to-2 bicubic resampling or 19th input halo is needed.
+        if (pos.x >= pc.validW || pos.y >= pc.validH) return;
+        ivec2 q = ivec2(pc.validOffX + pos.x, pc.validOffY + pos.y);
+        vec3 base = rgb(q);
+        uint at = ((q.y + 1) * (pc.width + 2) + q.x + 1) * 64;
+        for (uint k = 0; k < 4; k++)
+            value[k] = code(base + vec3(x[at + k], x[at + k + 4], x[at + k + 8]));
+    } else {
+    // Every invocation participates in the shared-memory barrier, including
+    // partial workgroups at the right and bottom valid-region edges.
+    ivec2 origin = ivec2(pc.validOffX, pc.validOffY) * int(pc.nativeScale);
+    for (uint i = gl_LocalInvocationIndex; i < 66 * 18; i += 64) {
+        ivec2 q = ivec2(gl_WorkGroupID.xy * uvec2(64, 16)) +
+                  ivec2(int(i % 66), int(i / 66)) - ivec2(1) + origin;
+        uvec2 clamped = uvec2(clamp(q, ivec2(0),
+                         ivec2(pc.width, pc.height) * int(pc.nativeScale) - 1));
+        uint at = ((clamped.y / 4 + 1) * (pc.width + 2) + clamped.x / 4 + 1) * 64 +
+                  (clamped.y % 4) * 4 + (clamped.x % 4);
+        block[i] = rgb(ivec2(clamped / 4)) +
+                   vec3(x[at], x[at + 16], x[at + 32]);
+    }
+    barrier();
+    if (pos.x >= pc.validW || pos.y >= pc.validH) return;
+    const vec4 taps = vec4(-3., 19., 19., -3.) / 32.;
+    for (uint k = 0; k < 4; k++) {
+        uint base = (gl_LocalInvocationID.y * 4 + k / 2 * 2) * 66 +
+                    gl_LocalInvocationID.x * 4 + k % 2 * 2;
+        vec3 c = vec3(0.);
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                c += block[base + uint(i) * 66 + uint(j)] * (taps[i] * taps[j]);
+        value[k] = code(c);
+    }
+    }
+    uint ow = pc.outW / 2;
+    uint plane = pc.outW * pc.outH / 2;
+    uint col = pc.outX / 2 + pos.x;
+    uint row = pc.outY + 2 * pos.y;
+    uint index = row * ow + col;
+    dst[index] = pair(vec2(value[0].x, value[1].x), 4.) << 6;
+    dst[index + ow] = pair(vec2(value[2].x, value[3].x), 4.) << 6;
+    uint chroma = plane + (pc.outY / 2 + pos.y) * ow + col;
+    dst[chroma] = pair((value[0] + value[1] + value[2] + value[3]).yz * .25, 4.) << 6;
+}
+#else
+#error "Select HEAD, CLEAR, or TAIL"
+#endif

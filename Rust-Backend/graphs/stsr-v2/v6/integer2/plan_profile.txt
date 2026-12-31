@@ -1,0 +1,4 @@
+STSR preprocess profile: hash=0.004s decode_luma=8.574s cuts=0.111s keyframes=85.754s coarse=0.000s adj_psnr=0.059s ecc_affine=8.662s causal_frames=0.000s groups_other=0.026s total=103.191s
+STSR preprocess: frames=360 leaf=32 input_psnr_thr=28.00dB motion_radius=24 warp_interval=400 cuts=[0, 360] groups=360 elapsed=103.191s reuse=99.72% compute_frames=1 full_reuse_frames=359 warp_frames=359 anchors=1 rects=1 dirty_block_work=0.28% physical_patch_work=0.28%
+STSR shot 0..360 strategy=anchor_affine_warp input_psnr(min/mean/band)=34.27/42.97/1.000 anchors=[0] dirty_leaves=0.00%
+STSR plan saved: D:\stsr_synth\zoom360c_refined_plan.json (serialize+write 0.001s)

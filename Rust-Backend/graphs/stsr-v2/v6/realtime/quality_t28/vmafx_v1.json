@@ -1,0 +1,1363 @@
+{
+  "scorer": "vmafx-score 0.3.0",
+  "backend": "cpu",
+  "model": "vmaf_v1.0.16_1d5h_2160.json",
+  "model_selection": "AUTO: reference 3840x2160 SDR 24000/1001 (<48fps) -> V1 4K 1.5H non-HDR non-HFR",
+  "frames": 336,
+  "pooled": {
+    "min": 100.0,
+    "max": 100.0,
+    "mean": 100.0,
+    "harmonic_mean": 100.0
+  },
+  "min": 100.0,
+  "max": 100.0,
+  "below40": 0,
+  "below60": 0,
+  "frame_metrics": [
+    {
+      "frameNum": 0,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 1,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 2,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 3,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 4,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 5,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 6,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 7,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 8,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 9,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 10,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 11,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 12,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 13,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 14,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 15,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 16,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 17,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 18,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 19,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 20,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 21,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 22,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 23,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 24,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 25,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 26,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 27,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 28,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 29,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 30,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 31,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 32,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 33,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 34,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 35,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 36,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 37,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 38,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 39,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 40,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 41,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 42,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 43,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 44,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 45,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 46,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 47,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 48,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 49,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 50,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 51,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 52,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 53,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 54,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 55,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 56,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 57,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 58,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 59,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 60,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 61,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 62,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 63,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 64,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 65,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 66,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 67,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 68,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 69,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 70,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 71,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 72,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 73,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 74,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 75,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 76,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 77,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 78,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 79,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 80,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 81,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 82,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 83,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 84,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 85,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 86,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 87,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 88,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 89,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 90,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 91,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 92,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 93,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 94,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 95,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 96,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 97,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 98,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 99,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 100,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 101,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 102,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 103,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 104,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 105,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 106,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 107,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 108,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 109,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 110,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 111,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 112,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 113,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 114,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 115,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 116,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 117,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 118,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 119,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 120,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 121,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 122,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 123,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 124,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 125,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 126,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 127,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 128,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 129,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 130,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 131,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 132,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 133,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 134,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 135,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 136,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 137,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 138,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 139,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 140,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 141,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 142,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 143,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 144,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 145,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 146,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 147,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 148,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 149,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 150,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 151,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 152,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 153,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 154,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 155,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 156,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 157,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 158,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 159,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 160,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 161,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 162,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 163,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 164,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 165,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 166,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 167,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 168,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 169,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 170,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 171,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 172,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 173,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 174,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 175,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 176,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 177,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 178,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 179,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 180,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 181,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 182,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 183,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 184,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 185,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 186,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 187,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 188,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 189,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 190,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 191,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 192,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 193,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 194,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 195,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 196,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 197,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 198,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 199,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 200,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 201,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 202,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 203,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 204,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 205,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 206,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 207,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 208,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 209,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 210,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 211,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 212,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 213,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 214,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 215,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 216,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 217,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 218,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 219,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 220,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 221,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 222,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 223,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 224,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 225,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 226,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 227,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 228,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 229,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 230,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 231,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 232,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 233,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 234,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 235,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 236,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 237,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 238,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 239,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 240,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 241,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 242,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 243,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 244,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 245,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 246,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 247,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 248,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 249,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 250,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 251,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 252,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 253,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 254,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 255,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 256,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 257,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 258,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 259,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 260,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 261,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 262,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 263,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 264,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 265,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 266,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 267,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 268,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 269,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 270,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 271,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 272,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 273,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 274,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 275,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 276,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 277,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 278,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 279,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 280,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 281,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 282,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 283,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 284,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 285,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 286,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 287,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 288,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 289,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 290,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 291,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 292,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 293,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 294,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 295,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 296,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 297,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 298,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 299,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 300,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 301,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 302,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 303,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 304,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 305,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 306,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 307,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 308,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 309,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 310,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 311,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 312,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 313,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 314,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 315,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 316,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 317,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 318,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 319,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 320,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 321,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 322,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 323,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 324,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 325,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 326,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 327,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 328,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 329,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 330,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 331,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 332,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 333,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 334,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 335,
+      "vmaf": 100.0
+    }
+  ]
+}

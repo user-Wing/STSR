@@ -1,0 +1,100 @@
+{
+  "machine": "Ryzen 7 7840HS / Radeon 780M / Windows x64 / rustc 1.101.0",
+  "clip": "C:\\Private\\ffmpeg-native\\deps-full\\AV2\\SVT-AV2-Media\\Original-MKV\\1080p-2D.mkv",
+  "clip_sha256": "2b3b806a4e058c336b031249fba39dc07713fe35348140466a0ea0a646e73742",
+  "frames": 383,
+  "output": "P010 10-bit 3840x2160, backend chain only, no AV1 or lossy encoder",
+  "baseline_full_frame_nonreuse": {
+    "full_clip_seconds": 245.251,
+    "fps": 1.562,
+    "latest_24frame_check_fps": 1.616,
+    "latest_8frame_check_fps": 1.511
+  },
+  "tile_ladder_same_4_frames_devnull": {
+    "source": "../followup/tile_ladder.json",
+    "tile64_fps": 0.2033,
+    "tile128_fps": 0.710,
+    "tile256_fps": 1.014,
+    "tile512_fps": 1.179,
+    "tile1024_fps": 1.253,
+    "stream_fps": 1.257,
+    "tile64_slowdown_vs_stream": 6.18
+  },
+  "final_plan": {
+    "plan_version": 7,
+    "leaf_block": 32,
+    "input_luma_block_psnr_threshold_db": 24.0,
+    "motion_radius_input_px": 24,
+    "warp_interval": 47,
+    "reuse_hit_rate": 0.9770712052348258,
+    "dirty_leaf_fraction": 0.0229,
+    "physical_work_fraction": 0.04008116961609129,
+    "physical_full_frame_equivalents": 15.35,
+    "compute_frames": 74,
+    "full_reuse_frames": 309,
+    "warp_frames": 91,
+    "anchor_frames": 5,
+    "compute_rects": 627,
+    "shots": [
+      {"range": [0, 31], "strategy": "causal_motion_quadtree"},
+      {"range": [31, 124], "strategy": "anchor_affine_warp", "warp_anchors": [31, 78]},
+      {"range": [124, 250], "strategy": "causal_motion_quadtree"},
+      {"range": [250, 383], "strategy": "causal_motion_quadtree"}
+    ]
+  },
+  "speed": {
+    "stage2_preloaded_plan_devnull": {
+      "source": "final_stage2.json",
+      "processing_secs": 11.2064265,
+      "stage2_fps": 34.176818096295015,
+      "gpu_wait_secs": 9.7258519,
+      "engine_init_secs": 0.1716505,
+      "decode_thread_secs": 3.814674,
+      "assembler_copy_secs": 4.3992522,
+      "affine_warp_secs": 2.8146978,
+      "writer_secs": 0.6044398,
+      "output_backpressure_secs": 0.3473355,
+      "overlap_jobs": 60,
+      "speedup_vs_full_clip_baseline": 21.88,
+      "speedup_vs_latest_24f_baseline": 21.14
+    },
+    "integrated_including_preprocess_devnull": {
+      "source": "final_integrated.json",
+      "preprocess_secs": 17.9507561,
+      "engine_init_secs": 0.4076376,
+      "processing_secs": 11.1560388,
+      "end_to_end_secs": 30.1464889,
+      "end_to_end_fps": 12.704630422151748,
+      "stage2_fps": 34.33118213966771,
+      "speedup_vs_full_clip_baseline": 8.13
+    }
+  },
+  "quality_vs_nonreuse_baseline_p010": {
+    "source": "quality_final.json",
+    "overall_psnr_db": 30.4524230693981,
+    "mean_frame_psnr_db": 32.563036744904906,
+    "min_frame_psnr_db": 27.981756329797317,
+    "max_frame_psnr_db": 108.15774425588756,
+    "frames_below_30db": 225,
+    "frames_below_60db": 378,
+    "mean_ssim_y": 0.9451233307313047,
+    "min_ssim_y": 0.9165388345718384,
+    "acceptance_note": "Overall sample-weighted PSNR clears 30 dB (30.452); per-frame minimum is 27.982 dB and 225/383 frames are individually below 30 dB. Mean frame PSNR is 32.563 dB."
+  },
+  "strategy_experiments": {
+    "files": ["sim_anchor_results.json", "sim_chain_results.json", "sim_age_results.json", "sim_age_tex_results.json", "sim_globalwarp_results.json"],
+    "tried": [
+      "fixed-grid previous-frame copy",
+      "anchor-frame fixed blocks K=4/6/8/12/16/24/32/48",
+      "causal motion-block chain thresholds 24/26/28/30/32/36/38",
+      "age-reset full blocks A=3/4/5/6/8/12",
+      "texture-aware age reset A=3..6, gradient thresholds 1..8",
+      "global subpixel affine warp chain without anchors",
+      "anchor affine warp intervals K=8/12/16/20/24/32/48/93",
+      "hierarchical leaf sizes 16/32/48/64",
+      "motion search radii 12 and 24",
+      "input block PSNR thresholds 22/23/24/27/30"
+    ]
+  },
+  "temporary_lossless_files": "All large P010 files and D:\\stsr_eval were deleted after measurement. Kept small JSON/CSV evidence only."
+}

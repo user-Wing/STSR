@@ -1,0 +1,32 @@
+Vulkan device: AMD Radeon 780M Graphics
+Sparse texture engine: AMD WIDE64 FP16/32, 1920×1080 → 3840×2160, 18px halo, full model 18 layers
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+STSR stream pipeline: window=24 frames=336 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+HYBRID dynamic win=0 frames=24 picked=3 budget_ms=400.0 predicted_after_ms=1038.3 hybrid_cost_ms=206.4 real_scale=1.000
+HYBRID fit win=0 main_ms=1200.7 hybrid_ms=682.8 real_ms=517.9 proxy_ms=419.1 observed_scale=1.236 ewma_scale=1.118
+HYBRID dynamic win=24 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=967.9 hybrid_cost_ms=206.4 real_scale=1.118
+HYBRID fit win=24 main_ms=1108.3 hybrid_ms=0.0 real_ms=1108.3 proxy_ms=865.8 observed_scale=1.280 ewma_scale=1.199
+HYBRID dynamic win=48 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=1090.4 hybrid_cost_ms=206.4 real_scale=1.199
+HYBRID fit win=48 main_ms=1134.5 hybrid_ms=0.0 real_ms=1134.5 proxy_ms=909.5 observed_scale=1.247 ewma_scale=1.223
+HYBRID dynamic win=72 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=803.5 hybrid_cost_ms=206.4 real_scale=1.223
+HYBRID fit win=72 main_ms=806.6 hybrid_ms=0.0 real_ms=806.6 proxy_ms=656.9 observed_scale=1.228 ewma_scale=1.226
+HYBRID dynamic win=96 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=697.2 hybrid_cost_ms=206.4 real_scale=1.226
+HYBRID fit win=96 main_ms=720.5 hybrid_ms=0.0 real_ms=720.5 proxy_ms=568.9 observed_scale=1.267 ewma_scale=1.246
+HYBRID dynamic win=120 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=812.6 hybrid_cost_ms=206.4 real_scale=1.246
+HYBRID fit win=120 main_ms=772.1 hybrid_ms=0.0 real_ms=772.1 proxy_ms=652.2 observed_scale=1.184 ewma_scale=1.215
+HYBRID dynamic win=144 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=514.0 hybrid_cost_ms=206.4 real_scale=1.215
+HYBRID fit win=144 main_ms=536.4 hybrid_ms=0.0 real_ms=536.4 proxy_ms=423.0 observed_scale=1.268 ewma_scale=1.242
+HYBRID dynamic win=168 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=432.1 hybrid_cost_ms=206.4 real_scale=1.242
+HYBRID fit win=168 main_ms=437.0 hybrid_ms=0.0 real_ms=437.0 proxy_ms=348.0 observed_scale=1.256 ewma_scale=1.249
+HYBRID dynamic win=192 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=706.2 hybrid_cost_ms=206.4 real_scale=1.249
+HYBRID fit win=192 main_ms=690.1 hybrid_ms=0.0 real_ms=690.1 proxy_ms=565.6 observed_scale=1.220 ewma_scale=1.234
+HYBRID dynamic win=216 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=650.9 hybrid_cost_ms=206.4 real_scale=1.234
+HYBRID fit win=216 main_ms=638.0 hybrid_ms=0.0 real_ms=638.0 proxy_ms=527.3 observed_scale=1.210 ewma_scale=1.222
+HYBRID dynamic win=240 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=304.9 hybrid_cost_ms=206.4 real_scale=1.222
+HYBRID fit win=240 main_ms=283.3 hybrid_ms=0.0 real_ms=283.3 proxy_ms=249.4 observed_scale=1.136 ewma_scale=1.179
+HYBRID dynamic win=264 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=186.0 hybrid_cost_ms=206.4 real_scale=1.179
+HYBRID fit win=264 main_ms=179.1 hybrid_ms=0.0 real_ms=179.1 proxy_ms=157.8 observed_scale=1.135 ewma_scale=1.157
+HYBRID dynamic win=288 frames=24 picked=2 budget_ms=400.0 predicted_after_ms=358.9 hybrid_cost_ms=179.5 real_scale=1.157
+HYBRID dynamic win=312 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=179.5 real_scale=1.157
+STSR stream summary: frames=336 windows=14 window_frames=24 reuse_hit=97.030% compute_frames=104 warp_frames=0 anchors=5 rects=306 physical_work=5.187% e2e=16.449s fps=20.649 process=16.272s engine_init=0.171s decode=3.222s planner_total=0.911s planner_over_wall=0.05600 first_plan_latency=0.664s exposed_preprocess_fraction=0.04083 first_window=24 assemble=0.968s warp=0.000s write=0.341s

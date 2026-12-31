@@ -1,0 +1,38 @@
+[
+  {
+    "name": "tile64",
+    "wall_s": 19.676,
+    "internal_s": 19.625,
+    "internal_fps": 0.2
+  },
+  {
+    "name": "tile128",
+    "wall_s": 5.635,
+    "internal_s": 5.583,
+    "internal_fps": 0.72
+  },
+  {
+    "name": "tile256",
+    "wall_s": 3.943,
+    "internal_s": 3.89,
+    "internal_fps": 1.03
+  },
+  {
+    "name": "tile512",
+    "wall_s": 3.393,
+    "internal_s": 3.338,
+    "internal_fps": 1.2
+  },
+  {
+    "name": "tile1024",
+    "wall_s": 3.191,
+    "internal_s": 3.133,
+    "internal_fps": 1.28
+  },
+  {
+    "name": "stream",
+    "wall_s": 3.183,
+    "internal_s": 3.098,
+    "internal_fps": 1.29
+  }
+]

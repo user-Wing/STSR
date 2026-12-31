@@ -1,0 +1,16 @@
+{
+  "unpaced": {
+    "rc": 0,
+    "wall": 4.838,
+    "bytes": 2388787200,
+    "sha256": "1c499a2dca05d866be8de7502e84b53a7bdf99d1fa7a8335e30646f72d8281a8"
+  },
+  "realtime": {
+    "rc": 0,
+    "wall": 5.344,
+    "bytes": 2388787200,
+    "sha256": "1c499a2dca05d866be8de7502e84b53a7bdf99d1fa7a8335e30646f72d8281a8"
+  },
+  "byte_identical": true,
+  "note": "Output bytes only. This run sends 4K P010 through a Python pipe + SHA-256 consumer; its cadence is sink-limited and is NOT a timing measurement. Use the NUL-sink reports in accepted_summary.json for cadence."
+}

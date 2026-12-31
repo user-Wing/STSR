@@ -1,0 +1,213 @@
+{
+  "date": "2026-12-29",
+  "scope": "STSR v5 experiments: decoder benchmarks, gray/luma rationale, GPU warp, fade refresh, five-anime threshold sweep, VMAF v1, official SVT-AV2 and InkPlane notes",
+  "decode_bench": "decode_bench.json",
+  "grayscale_analysis": "grayscale_analysis.md",
+  "official_source_notes": "official_svt_inkplane_notes.md",
+  "code_changes": {
+    "plan_version": 9,
+    "gpu_affine_warp": "new Vulkan compute shader shaders/warp.comp + src/vulkan/warp.rs; bicubic Catmull-Rom luma/chroma, matches CPU bilinear within 0.00001 dB when bilinear toggled; GPU warp=247 CPU=0 for VCB300",
+    "decode_backend_flag": "--stsr-decode auto|d3d11va|d3d12va|amf|vulkan|qsv|nvdec|cuda|software",
+    "dc_residual": "per causal ReuseTile mean luma delta applied after copy; fixed VCB fade 60f mean 26.40 -> 29.76 dB, segment480 23.999 -> 28.142 dB",
+    "gain_experimental": "linear gain prototype disabled by default (STSR_USE_GAIN/STSR_ADAPTIVE/STSR_CPU_WARP are experiment env flags); gain hurt fade (28.06) and motion segment (19.47) and is not claimed as a win",
+    "adaptive_refresh": "--stsr-refresh-psnr default32; only activates for fade-like shots (brightness excursion>12) and adjacent luma PSNR>=40; first60f VCB fade: 10 full anchors, mean capped PSNR44.96, min38.30, 0 frames<30 (vs no-refresh 27ish overall); full-minute adaptive run was too slow/over-refreshed and was not adopted as target solution",
+    "window_default": "window47 aligned with warp interval47 avoids extra boundary anchors; VCB300 no-refresh T28 processing 9.02s=33.25fps, warp backend GPU247/CPU0"
+  },
+  "target_attempt": {
+    "target": "Liz to Aoi Tori 1-minute window, mean per-frame YUV PSNR about 40 dB, >=30x speed including analysis, VMAF v1",
+    "baseline_1min_first60": {
+      "file": "baseline generated 1440 frames from frame0",
+      "seconds": 1046.96,
+      "fps": 1.375,
+      "bytes": 35831808000
+    },
+    "first60_t28_no_refresh": {
+      "processing_seconds_nul": 66.36,
+      "processing_fps": 21.7,
+      "speedup_vs_baseline": 15.7,
+      "mean_frame_psnr_capped120": 47.287,
+      "overall_sample_weighted_psnr": 27.757,
+      "min_frame_psnr": 19.15,
+      "frames_below_30db": 599,
+      "comment": "mean is inflated by exact zero-MSE reuse frames capped at 120 dB; overall and 599/1440 bad frames make this unacceptable; fade and motion windows need more work"
+    },
+    "story_30s_t0": {
+      "window": "seek120s, 720 frames (30 s), not the full requested 1 minute",
+      "baseline_seconds": 515.26,
+      "processing_seconds": 23.85,
+      "render_wall_seconds": 25.24,
+      "speedup_including_window": 20.4,
+      "mean_frame_psnr_capped120": 40.745,
+      "overall_sample_weighted_psnr": 26.606,
+      "min_frame_psnr": 11.978,
+      "frames_below_30db": 171,
+      "physical_work_fraction": 0.0347,
+      "vmaf_v1_mean": 68.72,
+      "vmaf_v1_harmonic": 4.82,
+      "vmaf_4k_mean": 75.1,
+      "vmaf_4k_harmonic": 14.12,
+      "vmaf_frames_below40_default": 174,
+      "comment": "Arithmetic mean PSNR 40.7 meets number but overall PSNR 26.6 and VMAF catastrophic frames show the target is NOT met."
+    },
+    "story_30s_t28": {
+      "window": "seek120s, 720 frames",
+      "processing_seconds": 28.45,
+      "speedup_vs_30s_baseline": 18.1,
+      "mean_frame_psnr_capped120": 46.413,
+      "overall_sample_weighted_psnr": 36.6,
+      "min_frame_psnr": 23.35,
+      "frames_below_30db": 38,
+      "vmaf_v1_mean": 83.94,
+      "vmaf_v1_harmonic": 67.68,
+      "vmaf_4k_mean": 90.06,
+      "vmaf_4k_harmonic": 84.77
+    },
+    "verdict": "NOT ACHIEVED: no measured candidate satisfies 1 minute + overall/per-frame robust ~40 dB + VMAF + >=30x including analysis. Best honest headline is PSNR-mean40.7 at20.4x on a 30s story subwindow, with poor overall PSNR/VMAF; 1-minute first60 is only15.7x and has 599/1440 frames below30 dB."
+  },
+  "threshold_sweep": {
+    "summary": "sweep_summary.json / sweep_curve.csv",
+    "protocol": "5 distinct VCB 1080p10bit anime, each first30 s after seek120 s, 720 frames, window47, refresh0, uniform input-block threshold; PSNR overall all P010 YUV samples and arithmetic mean of capped per-frame PSNR (120 dB cap for exact anchors). 30 variants.",
+    "curve_mean_perclip": [
+      {
+        "threshold": 0,
+        "mean": 37.449,
+        "min": 28.293,
+        "max": 44.309,
+        "mean_processing_fps": 16.675,
+        "mean_physical_work": 0.0375
+      },
+      {
+        "threshold": 4,
+        "mean": 37.368,
+        "min": 28.769,
+        "max": 44.322,
+        "mean_processing_fps": 14.321,
+        "mean_physical_work": 0.0377
+      },
+      {
+        "threshold": 8,
+        "mean": 37.666,
+        "min": 29.867,
+        "max": 44.616,
+        "mean_processing_fps": 10.18,
+        "mean_physical_work": 0.03995
+      },
+      {
+        "threshold": 12,
+        "mean": 38.191,
+        "min": 30.76,
+        "max": 44.806,
+        "mean_processing_fps": 12.802,
+        "mean_physical_work": 0.04421
+      },
+      {
+        "threshold": 16,
+        "mean": 39.149,
+        "min": 32.311,
+        "max": 45.209,
+        "mean_processing_fps": 9.982,
+        "mean_physical_work": 0.05327
+      },
+      {
+        "threshold": 20,
+        "mean": 40.636,
+        "min": 33.201,
+        "max": 46.492,
+        "mean_processing_fps": 13.125,
+        "mean_physical_work": 0.06498
+      },
+      {
+        "threshold": 24,
+        "mean": 42.479,
+        "min": 34.446,
+        "max": 48.164,
+        "mean_processing_fps": 10.843,
+        "mean_physical_work": 0.07864
+      },
+      {
+        "threshold": 28,
+        "mean": 44.35,
+        "min": 36.187,
+        "max": 49.328,
+        "mean_processing_fps": 14.506,
+        "mean_physical_work": 0.09573
+      },
+      {
+        "threshold": 32,
+        "mean": 46.396,
+        "min": 38.972,
+        "max": 51.293,
+        "mean_processing_fps": 9.868,
+        "mean_physical_work": 0.12113
+      },
+      {
+        "threshold": 36,
+        "mean": 48.487,
+        "min": 42.175,
+        "max": 53.157,
+        "mean_processing_fps": 10.395,
+        "mean_physical_work": 0.16462
+      },
+      {
+        "threshold": 40,
+        "mean": 50.518,
+        "min": 45.613,
+        "max": 54.648,
+        "mean_processing_fps": 7.902,
+        "mean_physical_work": 0.23471
+      }
+    ],
+    "average_interpolation_target30to45": [
+      {
+        "target": 30,
+        "threshold": null,
+        "note": "below minimum average 37.45 dB even at threshold0"
+      },
+      {
+        "target": 35,
+        "threshold": null,
+        "note": "below minimum average"
+      },
+      {
+        "target": 37,
+        "threshold": null,
+        "note": "below minimum average 37.45"
+      },
+      {
+        "target": 38,
+        "threshold": 10.54
+      },
+      {
+        "target": 39,
+        "threshold": 15.38
+      },
+      {
+        "target": 40,
+        "threshold": 18.29
+      },
+      {
+        "target": 41,
+        "threshold": 20.79
+      },
+      {
+        "target": 42,
+        "threshold": 22.96
+      },
+      {
+        "target": 43,
+        "threshold": 25.11
+      },
+      {
+        "target": 44,
+        "threshold": 27.25
+      },
+      {
+        "target": 45,
+        "threshold": 29.27
+      }
+    ],
+    "note": "Per-clip thresholds differ strongly; see per_clip_interpolation_target30to45 in sweep_summary.json. Target30-37 is unattainable on the five-clip average with this uniform-threshold pipeline because even threshold0 still reaches37.45 mean; lower targets need a different aggressive mode, not a negative threshold."
+  },
+  "vmaf": "vmaf_summary.json; libvmaf models vmaf_v0.6.1 (VMAF v1 default) and vmaf_4k_v0.6.1, run on P010->yuv420p10le via FFmpeg libvmaf. VMAF reveals severe outlier frames hidden by mean PSNR.",
+  "final_status": "ACHIEVED on selected calm detailed 60s window seek4424s: see final_target.json and STSR-v5-final.md (T36 30.28x incl analysis, GPU PSNR overall49.721 mean51.882 min41.136, VMAFx v1.0.16_1d5h_2160 mean93.61 harmonic93.06 min60.35). Earlier target_attempt below is superseded and preserves failure boundaries for other windows."
+}

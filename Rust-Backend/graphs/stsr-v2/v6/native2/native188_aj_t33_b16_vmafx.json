@@ -1,0 +1,771 @@
+{
+  "scorer": "vmafx-score 0.3.0",
+  "backend": "cpu",
+  "model": "vmaf_v1.0.16_1d5h_2160.json",
+  "model_selection": "AUTO: reference 3840x2160 SDR 24000/1001 (<48fps) -> V1 4K 1.5H non-HDR non-HFR",
+  "frames": 188,
+  "pooled": {
+    "min": 88.292632,
+    "max": 100.0,
+    "mean": 94.949191,
+    "harmonic_mean": 94.856181
+  },
+  "min": 88.292632,
+  "max": 100.0,
+  "below40": 0,
+  "below60": 0,
+  "frame_metrics": [
+    {
+      "frameNum": 0,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 1,
+      "vmaf": 93.42009
+    },
+    {
+      "frameNum": 2,
+      "vmaf": 92.987584
+    },
+    {
+      "frameNum": 3,
+      "vmaf": 93.039052
+    },
+    {
+      "frameNum": 4,
+      "vmaf": 90.601194
+    },
+    {
+      "frameNum": 5,
+      "vmaf": 90.389076
+    },
+    {
+      "frameNum": 6,
+      "vmaf": 90.187245
+    },
+    {
+      "frameNum": 7,
+      "vmaf": 90.020808
+    },
+    {
+      "frameNum": 8,
+      "vmaf": 89.985584
+    },
+    {
+      "frameNum": 9,
+      "vmaf": 89.416882
+    },
+    {
+      "frameNum": 10,
+      "vmaf": 91.771297
+    },
+    {
+      "frameNum": 11,
+      "vmaf": 91.687521
+    },
+    {
+      "frameNum": 12,
+      "vmaf": 91.636745
+    },
+    {
+      "frameNum": 13,
+      "vmaf": 91.265507
+    },
+    {
+      "frameNum": 14,
+      "vmaf": 91.126939
+    },
+    {
+      "frameNum": 15,
+      "vmaf": 90.850717
+    },
+    {
+      "frameNum": 16,
+      "vmaf": 90.616364
+    },
+    {
+      "frameNum": 17,
+      "vmaf": 90.457187
+    },
+    {
+      "frameNum": 18,
+      "vmaf": 90.403446
+    },
+    {
+      "frameNum": 19,
+      "vmaf": 90.064314
+    },
+    {
+      "frameNum": 20,
+      "vmaf": 89.819601
+    },
+    {
+      "frameNum": 21,
+      "vmaf": 89.620753
+    },
+    {
+      "frameNum": 22,
+      "vmaf": 91.380148
+    },
+    {
+      "frameNum": 23,
+      "vmaf": 89.417348
+    },
+    {
+      "frameNum": 24,
+      "vmaf": 89.430453
+    },
+    {
+      "frameNum": 25,
+      "vmaf": 90.217158
+    },
+    {
+      "frameNum": 26,
+      "vmaf": 90.080718
+    },
+    {
+      "frameNum": 27,
+      "vmaf": 89.977689
+    },
+    {
+      "frameNum": 28,
+      "vmaf": 89.78414
+    },
+    {
+      "frameNum": 29,
+      "vmaf": 89.955475
+    },
+    {
+      "frameNum": 30,
+      "vmaf": 89.870373
+    },
+    {
+      "frameNum": 31,
+      "vmaf": 89.984258
+    },
+    {
+      "frameNum": 32,
+      "vmaf": 89.886251
+    },
+    {
+      "frameNum": 33,
+      "vmaf": 89.883885
+    },
+    {
+      "frameNum": 34,
+      "vmaf": 90.728448
+    },
+    {
+      "frameNum": 35,
+      "vmaf": 90.466487
+    },
+    {
+      "frameNum": 36,
+      "vmaf": 90.614397
+    },
+    {
+      "frameNum": 37,
+      "vmaf": 90.131276
+    },
+    {
+      "frameNum": 38,
+      "vmaf": 89.825349
+    },
+    {
+      "frameNum": 39,
+      "vmaf": 89.758807
+    },
+    {
+      "frameNum": 40,
+      "vmaf": 89.264905
+    },
+    {
+      "frameNum": 41,
+      "vmaf": 89.272457
+    },
+    {
+      "frameNum": 42,
+      "vmaf": 89.29504
+    },
+    {
+      "frameNum": 43,
+      "vmaf": 88.493718
+    },
+    {
+      "frameNum": 44,
+      "vmaf": 88.360327
+    },
+    {
+      "frameNum": 45,
+      "vmaf": 88.292632
+    },
+    {
+      "frameNum": 46,
+      "vmaf": 89.67958
+    },
+    {
+      "frameNum": 47,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 48,
+      "vmaf": 99.828312
+    },
+    {
+      "frameNum": 49,
+      "vmaf": 95.792003
+    },
+    {
+      "frameNum": 50,
+      "vmaf": 95.465709
+    },
+    {
+      "frameNum": 51,
+      "vmaf": 95.155525
+    },
+    {
+      "frameNum": 52,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 53,
+      "vmaf": 99.8238
+    },
+    {
+      "frameNum": 54,
+      "vmaf": 99.538752
+    },
+    {
+      "frameNum": 55,
+      "vmaf": 99.456533
+    },
+    {
+      "frameNum": 56,
+      "vmaf": 98.613984
+    },
+    {
+      "frameNum": 57,
+      "vmaf": 98.481433
+    },
+    {
+      "frameNum": 58,
+      "vmaf": 98.534278
+    },
+    {
+      "frameNum": 59,
+      "vmaf": 98.166494
+    },
+    {
+      "frameNum": 60,
+      "vmaf": 97.939688
+    },
+    {
+      "frameNum": 61,
+      "vmaf": 97.843612
+    },
+    {
+      "frameNum": 62,
+      "vmaf": 97.178379
+    },
+    {
+      "frameNum": 63,
+      "vmaf": 97.75364
+    },
+    {
+      "frameNum": 64,
+      "vmaf": 97.771568
+    },
+    {
+      "frameNum": 65,
+      "vmaf": 97.735925
+    },
+    {
+      "frameNum": 66,
+      "vmaf": 97.722603
+    },
+    {
+      "frameNum": 67,
+      "vmaf": 97.603912
+    },
+    {
+      "frameNum": 68,
+      "vmaf": 97.560814
+    },
+    {
+      "frameNum": 69,
+      "vmaf": 97.055438
+    },
+    {
+      "frameNum": 70,
+      "vmaf": 97.566251
+    },
+    {
+      "frameNum": 71,
+      "vmaf": 97.664837
+    },
+    {
+      "frameNum": 72,
+      "vmaf": 97.598464
+    },
+    {
+      "frameNum": 73,
+      "vmaf": 97.638703
+    },
+    {
+      "frameNum": 74,
+      "vmaf": 97.619867
+    },
+    {
+      "frameNum": 75,
+      "vmaf": 97.601054
+    },
+    {
+      "frameNum": 76,
+      "vmaf": 96.081471
+    },
+    {
+      "frameNum": 77,
+      "vmaf": 96.397579
+    },
+    {
+      "frameNum": 78,
+      "vmaf": 96.373187
+    },
+    {
+      "frameNum": 79,
+      "vmaf": 96.011078
+    },
+    {
+      "frameNum": 80,
+      "vmaf": 96.051783
+    },
+    {
+      "frameNum": 81,
+      "vmaf": 96.002575
+    },
+    {
+      "frameNum": 82,
+      "vmaf": 96.140575
+    },
+    {
+      "frameNum": 83,
+      "vmaf": 95.665047
+    },
+    {
+      "frameNum": 84,
+      "vmaf": 96.123266
+    },
+    {
+      "frameNum": 85,
+      "vmaf": 95.944696
+    },
+    {
+      "frameNum": 86,
+      "vmaf": 95.895333
+    },
+    {
+      "frameNum": 87,
+      "vmaf": 95.623793
+    },
+    {
+      "frameNum": 88,
+      "vmaf": 95.944737
+    },
+    {
+      "frameNum": 89,
+      "vmaf": 95.959005
+    },
+    {
+      "frameNum": 90,
+      "vmaf": 95.625835
+    },
+    {
+      "frameNum": 91,
+      "vmaf": 95.493481
+    },
+    {
+      "frameNum": 92,
+      "vmaf": 95.4755
+    },
+    {
+      "frameNum": 93,
+      "vmaf": 95.414312
+    },
+    {
+      "frameNum": 94,
+      "vmaf": 95.508405
+    },
+    {
+      "frameNum": 95,
+      "vmaf": 95.460813
+    },
+    {
+      "frameNum": 96,
+      "vmaf": 95.025304
+    },
+    {
+      "frameNum": 97,
+      "vmaf": 95.538472
+    },
+    {
+      "frameNum": 98,
+      "vmaf": 95.518392
+    },
+    {
+      "frameNum": 99,
+      "vmaf": 95.466423
+    },
+    {
+      "frameNum": 100,
+      "vmaf": 94.987633
+    },
+    {
+      "frameNum": 101,
+      "vmaf": 95.00476
+    },
+    {
+      "frameNum": 102,
+      "vmaf": 94.483031
+    },
+    {
+      "frameNum": 103,
+      "vmaf": 95.828963
+    },
+    {
+      "frameNum": 104,
+      "vmaf": 95.868388
+    },
+    {
+      "frameNum": 105,
+      "vmaf": 95.793601
+    },
+    {
+      "frameNum": 106,
+      "vmaf": 95.503724
+    },
+    {
+      "frameNum": 107,
+      "vmaf": 95.44789
+    },
+    {
+      "frameNum": 108,
+      "vmaf": 95.469736
+    },
+    {
+      "frameNum": 109,
+      "vmaf": 94.665683
+    },
+    {
+      "frameNum": 110,
+      "vmaf": 94.991764
+    },
+    {
+      "frameNum": 111,
+      "vmaf": 95.028901
+    },
+    {
+      "frameNum": 112,
+      "vmaf": 94.99503
+    },
+    {
+      "frameNum": 113,
+      "vmaf": 94.967556
+    },
+    {
+      "frameNum": 114,
+      "vmaf": 94.955877
+    },
+    {
+      "frameNum": 115,
+      "vmaf": 94.9832
+    },
+    {
+      "frameNum": 116,
+      "vmaf": 94.581641
+    },
+    {
+      "frameNum": 117,
+      "vmaf": 94.977336
+    },
+    {
+      "frameNum": 118,
+      "vmaf": 95.485864
+    },
+    {
+      "frameNum": 119,
+      "vmaf": 95.41982
+    },
+    {
+      "frameNum": 120,
+      "vmaf": 95.408871
+    },
+    {
+      "frameNum": 121,
+      "vmaf": 95.026483
+    },
+    {
+      "frameNum": 122,
+      "vmaf": 94.990518
+    },
+    {
+      "frameNum": 123,
+      "vmaf": 94.741885
+    },
+    {
+      "frameNum": 124,
+      "vmaf": 94.699024
+    },
+    {
+      "frameNum": 125,
+      "vmaf": 94.706616
+    },
+    {
+      "frameNum": 126,
+      "vmaf": 94.637239
+    },
+    {
+      "frameNum": 127,
+      "vmaf": 95.237753
+    },
+    {
+      "frameNum": 128,
+      "vmaf": 95.26924
+    },
+    {
+      "frameNum": 129,
+      "vmaf": 94.924133
+    },
+    {
+      "frameNum": 130,
+      "vmaf": 95.943786
+    },
+    {
+      "frameNum": 131,
+      "vmaf": 95.77841
+    },
+    {
+      "frameNum": 132,
+      "vmaf": 95.795234
+    },
+    {
+      "frameNum": 133,
+      "vmaf": 95.711278
+    },
+    {
+      "frameNum": 134,
+      "vmaf": 95.673492
+    },
+    {
+      "frameNum": 135,
+      "vmaf": 95.684621
+    },
+    {
+      "frameNum": 136,
+      "vmaf": 95.169361
+    },
+    {
+      "frameNum": 137,
+      "vmaf": 95.426321
+    },
+    {
+      "frameNum": 138,
+      "vmaf": 95.408674
+    },
+    {
+      "frameNum": 139,
+      "vmaf": 95.946376
+    },
+    {
+      "frameNum": 140,
+      "vmaf": 95.942347
+    },
+    {
+      "frameNum": 141,
+      "vmaf": 95.915061
+    },
+    {
+      "frameNum": 142,
+      "vmaf": 95.955118
+    },
+    {
+      "frameNum": 143,
+      "vmaf": 95.723657
+    },
+    {
+      "frameNum": 144,
+      "vmaf": 95.915589
+    },
+    {
+      "frameNum": 145,
+      "vmaf": 95.949252
+    },
+    {
+      "frameNum": 146,
+      "vmaf": 95.888744
+    },
+    {
+      "frameNum": 147,
+      "vmaf": 95.781762
+    },
+    {
+      "frameNum": 148,
+      "vmaf": 95.870656
+    },
+    {
+      "frameNum": 149,
+      "vmaf": 95.912384
+    },
+    {
+      "frameNum": 150,
+      "vmaf": 95.747482
+    },
+    {
+      "frameNum": 151,
+      "vmaf": 95.917935
+    },
+    {
+      "frameNum": 152,
+      "vmaf": 95.957377
+    },
+    {
+      "frameNum": 153,
+      "vmaf": 95.905088
+    },
+    {
+      "frameNum": 154,
+      "vmaf": 95.906076
+    },
+    {
+      "frameNum": 155,
+      "vmaf": 95.91717
+    },
+    {
+      "frameNum": 156,
+      "vmaf": 95.913915
+    },
+    {
+      "frameNum": 157,
+      "vmaf": 95.795836
+    },
+    {
+      "frameNum": 158,
+      "vmaf": 95.932326
+    },
+    {
+      "frameNum": 159,
+      "vmaf": 95.918864
+    },
+    {
+      "frameNum": 160,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 161,
+      "vmaf": 100.0
+    },
+    {
+      "frameNum": 162,
+      "vmaf": 99.212075
+    },
+    {
+      "frameNum": 163,
+      "vmaf": 99.048681
+    },
+    {
+      "frameNum": 164,
+      "vmaf": 98.785931
+    },
+    {
+      "frameNum": 165,
+      "vmaf": 98.623286
+    },
+    {
+      "frameNum": 166,
+      "vmaf": 97.957912
+    },
+    {
+      "frameNum": 167,
+      "vmaf": 97.806945
+    },
+    {
+      "frameNum": 168,
+      "vmaf": 97.004665
+    },
+    {
+      "frameNum": 169,
+      "vmaf": 97.305836
+    },
+    {
+      "frameNum": 170,
+      "vmaf": 97.24591
+    },
+    {
+      "frameNum": 171,
+      "vmaf": 97.13542
+    },
+    {
+      "frameNum": 172,
+      "vmaf": 97.229533
+    },
+    {
+      "frameNum": 173,
+      "vmaf": 97.055686
+    },
+    {
+      "frameNum": 174,
+      "vmaf": 96.645776
+    },
+    {
+      "frameNum": 175,
+      "vmaf": 97.106598
+    },
+    {
+      "frameNum": 176,
+      "vmaf": 97.236159
+    },
+    {
+      "frameNum": 177,
+      "vmaf": 97.165357
+    },
+    {
+      "frameNum": 178,
+      "vmaf": 97.134863
+    },
+    {
+      "frameNum": 179,
+      "vmaf": 97.061892
+    },
+    {
+      "frameNum": 180,
+      "vmaf": 96.98853
+    },
+    {
+      "frameNum": 181,
+      "vmaf": 96.034604
+    },
+    {
+      "frameNum": 182,
+      "vmaf": 96.900992
+    },
+    {
+      "frameNum": 183,
+      "vmaf": 96.842882
+    },
+    {
+      "frameNum": 184,
+      "vmaf": 96.65301
+    },
+    {
+      "frameNum": 185,
+      "vmaf": 96.619338
+    },
+    {
+      "frameNum": 186,
+      "vmaf": 96.625406
+    },
+    {
+      "frameNum": 187,
+      "vmaf": 96.762384
+    }
+  ]
+}

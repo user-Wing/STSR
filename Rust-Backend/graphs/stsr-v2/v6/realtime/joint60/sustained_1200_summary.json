@@ -1,0 +1,119 @@
+{
+  "nul1200_t38": {
+    "processing_fps": 37.64,
+    "shader_render_secs": 17.52,
+    "compute_frames": 263,
+    "compute_rects": 786,
+    "decode_thread_secs": 31.53,
+    "preprocess_secs": 2.7,
+    "frames": 1200
+  },
+  "nul1200_t38_m5g32": {
+    "processing_fps": 40.43,
+    "shader_render_secs": 16.74,
+    "compute_frames": 263,
+    "compute_rects": 786,
+    "decode_thread_secs": 29.35,
+    "preprocess_secs": 2.71,
+    "frames": 1200
+  },
+  "nul1200_t38_rt6_m5": {
+    "processing_fps": 47.65,
+    "shader_render_secs": 16.6,
+    "compute_frames": 269,
+    "compute_rects": 750,
+    "decode_thread_secs": 24.69,
+    "preprocess_secs": 3.0,
+    "frames": 1200
+  },
+  "nul1200_t38_rt6_atlas16": {
+    "processing_fps": 47.9,
+    "shader_render_secs": 16.26,
+    "compute_frames": 269,
+    "compute_rects": 747,
+    "decode_thread_secs": 24.56,
+    "preprocess_secs": 2.88,
+    "frames": 1200
+  },
+  "nul1200_rt6_p4": {
+    "processing_fps": 48.13,
+    "shader_render_secs": 16.4,
+    "compute_frames": 269,
+    "compute_rects": 747,
+    "decode_thread_secs": 24.45,
+    "preprocess_secs": 4.06,
+    "frames": 1200
+  },
+  "nul1200_rt6_t39p5": {
+    "processing_fps": 47.84,
+    "shader_render_secs": 16.7,
+    "compute_frames": 308,
+    "compute_rects": 793,
+    "decode_thread_secs": 24.64,
+    "preprocess_secs": 4.28,
+    "frames": 1200
+  },
+  "nul1200_rt6_t39p5_r3": {
+    "processing_fps": 48.31,
+    "shader_render_secs": 16.46,
+    "compute_frames": 308,
+    "compute_rects": 793,
+    "decode_thread_secs": 24.38,
+    "preprocess_secs": 4.27,
+    "frames": 1200
+  },
+  "nul1200_rt6_t39p5_r4r0": {
+    "processing_fps": 48.11,
+    "shader_render_secs": 16.16,
+    "compute_frames": 308,
+    "compute_rects": 793,
+    "decode_thread_secs": 24.35,
+    "preprocess_secs": 4.28,
+    "frames": 1200
+  },
+  "nul1200_sparse_rt6_t38": {
+    "processing_fps": 46.2,
+    "shader_render_secs": 16.94,
+    "compute_frames": 269,
+    "compute_rects": 747,
+    "decode_thread_secs": 25.46,
+    "preprocess_secs": 4.18,
+    "frames": 1200
+  },
+  "nul1200_empty_alias": {
+    "processing_fps": 49.14,
+    "shader_render_secs": 16.42,
+    "compute_frames": 269,
+    "compute_rects": 747,
+    "decode_thread_secs": 23.91,
+    "preprocess_secs": 4.17,
+    "frames": 1200
+  },
+  "nul1200_empty_t40": {
+    "processing_fps": 47.92,
+    "shader_render_secs": 17.26,
+    "compute_frames": 327,
+    "compute_rects": 811,
+    "decode_thread_secs": 24.55,
+    "preprocess_secs": 4.18,
+    "frames": 1200
+  },
+  "nul1200_rt5p5_t39p5": {
+    "processing_fps": 47.46,
+    "shader_render_secs": 17.12,
+    "compute_frames": 308,
+    "compute_rects": 815,
+    "decode_thread_secs": 24.79,
+    "preprocess_secs": 4.1,
+    "frames": 1200
+  },
+  "nul1200_420_rt6_t38": {
+    "processing_fps": 42.38,
+    "shader_render_secs": 19.26,
+    "compute_frames": 269,
+    "compute_rects": 752,
+    "decode_thread_secs": 27.39,
+    "preprocess_secs": 4.04,
+    "frames": 1200
+  }
+}

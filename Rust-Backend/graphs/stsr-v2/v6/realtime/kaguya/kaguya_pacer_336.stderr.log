@@ -1,0 +1,5 @@
+Vulkan device: AMD Radeon 780M Graphics
+Sparse texture engine: AMD WIDE64 FP16/32, 1920×1080 → 3840×2160, 18px halo, full model 18 layers
+STSR stream pipeline: window=24 frames=336 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+STSR stream summary: frames=336 windows=14 window_frames=24 reuse_hit=99.354% compute_frames=336 warp_frames=0 anchors=1 rects=365 physical_work=1.235% e2e=12.604s fps=27.037 process=12.427s engine_init=0.174s decode=3.042s planner_total=0.749s planner_over_wall=0.06025 first_plan_latency=0.528s exposed_preprocess_fraction=0.04246 first_window=24 assemble=0.782s warp=0.000s write=0.239s

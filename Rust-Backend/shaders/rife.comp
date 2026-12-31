@@ -1,0 +1,23 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x=16,local_size_y=16) in;
+layout(std430,binding=4) readonly buffer Yuv { uint16_t src[]; };
+layout(std430,binding=5) writeonly buffer Rgb { float dst[]; };
+layout(push_constant) uniform Frame { uint w,h; };
+void main() {
+    uvec2 p=gl_GlobalInvocationID.xy;
+    uint stride=(w+63u)&~63u;
+    uint plane=stride*((h+63u)&~63u);
+    uint index=p.y*stride+p.x;
+    vec3 rgb=vec3(0);
+    if(p.x<w && p.y<h) {
+        uint n=w*h, j=p.y*w+p.x;
+        vec3 z=(vec3(src[j],src[j+n],src[j+2*n])-vec3(4096.,32768.,32768.))/vec3(56064.,57344.,57344.);
+        rgb=vec3(z.x+1.5748*z.z,z.x-.18732427*z.y-.46812427*z.z,z.x+1.8556*z.y);
+    }
+    dst[index]=rgb.r;
+    dst[index+plane]=rgb.g;
+    dst[index+2*plane]=rgb.b;
+}

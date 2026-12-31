@@ -1,0 +1,129 @@
+{
+  "date": "2026-12-30",
+  "host": "AMD Radeon 780M + AMD Ryzen 7 7840HS (16 threads), ~31 GB RAM, Windows",
+  "ffmpeg": "9.1-dev-3586-gfc00db20fc-full09",
+  "clip": "[Airota&VCB-Studio] Liz to Aoi Tori [Ma10p_1080p][x265_flac].mkv (HEVC Main10 1920x1080)",
+  "seek": 4424,
+  "frames_per_test": 600,
+  "note": "All figures include FFmpeg startup/seek unless noted; FPS = 600 / wall_secs. 'file NUL' is -y NUL (-f rawvideo -y NUL), not stdout. TCP/UDP/named-pipe reader loops were Python.",
+  "ffmpeg_cli": {
+    "decode_only_null": {
+      "sw_default_fps": 516.2,
+      "sw_threads16_fps": 540.3,
+      "d3d11va_d3d11_null_fps": 587.9,
+      "d3d11va_hwdownload_p010_null_fps": 550.4,
+      "d3d11va_hwdownload_p010_to_yuv420p10le_null_fps": 514.1,
+      "hw_auto_yuv420p10le_null_fps": 481.0
+    },
+    "rawvideo_to_file_NUL": {
+      "d3d11va_p010_fps": 475.0,
+      "d3d11va_yuv420p10le_pipeline_args_fps": 400.7,
+      "sw_p010_fps": 383.0
+    },
+    "stdout_anonymous_pipe": {
+      "sw_p010_fps": 211.2,
+      "hw_yuv420p10le_pipeline_args_fps": 205.5,
+      "hw_yuv420p10le_no_output_threads2_fps": 215.4,
+      "hw_p010_fps": 215.1
+    },
+    "windows_named_pipe_byte_mode": {
+      "64MB_yuv420p10le_fps": 292.0,
+      "16MB_yuv420p10le_fps": 293.0,
+      "256MB_yuv420p10le_fps": 288.8,
+      "64MB_blocksize8MB_yuv420p10le_fps": 292.4,
+      "64MB_avio_direct_yuv420p10le_fps": 295.3,
+      "64MB_avio_direct_p010_fps": 312.7,
+      "64MB_p010_buffered_fps": 315.7
+    },
+    "tcp_loopback_hw_yuv420p10le_fps": 118.6,
+    "tcp_loopback_hw_yuv420p10le_with_threads2_fps": 117.4,
+    "udp_loopback_pkt65507_fps": 246.9,
+    "udp_loopback_pkt1316_fps": 18.0,
+    "temp_file_on_D_ssd_hw_yuv420p10le": {
+      "write_secs": 3.59,
+      "write_fps": 167.0,
+      "read_secs": 0.96,
+      "read_fps": 622.2,
+      "total_secs": 4.56
+    }
+  },
+  "in_process_libavcodec_shim_600f": {
+    "software_threads16": {
+      "open_secs": 0.01,
+      "decode_plus_copy_secs": 1.01,
+      "fps": 592.3,
+      "close_secs": 0.04
+    },
+    "hardware_d3d11va_transfer_p010": {
+      "open_secs": 0.08,
+      "decode_plus_copy_secs": 2.14,
+      "fps": 280.3,
+      "copy_secs": 0.17,
+      "close_secs": 0.02
+    },
+    "notes": "Hardware P010 output is bit-exact vs FFmpeg CLI p010 on tested frames; 40-frame STSR outputs from shim software and shim hardware both score PSNR 48.95190689773527 vs the reference. The single-threaded shim's hardware path serializes decode and synchronous av_hwframe_transfer_data readback (~280 fps); FFmpeg CLI hwdownload reaches ~550 fps because the filter graph overlaps frames."
+  },
+  "pipeline_1440_seconds": {
+    "cli_sw_moe_t35_w24": {
+      "wall": [
+        10.496,
+        10.613,
+        10.523,
+        10.498,
+        10.574,
+        10.637
+      ],
+      "median_wall": 10.548,
+      "decode_thread": 7.0
+    },
+    "cli_hw_d3d11va_moe_t35_w1": {
+      "wall": 11.793,
+      "decode_thread": 8.895
+    },
+    "cli_hw_d3d11va_moe_t35_w2": {
+      "wall": 13.952,
+      "decode_thread": 12.566
+    },
+    "cli_hw_d3d11va_moe_t35_w3": {
+      "wall": 12.553,
+      "decode_thread": 11.274
+    },
+    "cli_hw_d3d11va_anime_t36_w1": {
+      "wall": 9.781,
+      "decode_thread": 6.87
+    },
+    "cli_hw_d3d11va_anime_t36_w2": {
+      "wall": 11.537,
+      "decode_thread": 9.805
+    },
+    "cli_hw_d3d11va_anime_t36_w3": {
+      "wall": 10.927,
+      "decode_thread": 9.043
+    },
+    "shim_sw_moe_t35_w24_dt16_at4": {
+      "wall": 9.512,
+      "decode_thread": 4.087
+    },
+    "shim_hw_moe_t35_w24": {
+      "wall": 11.817,
+      "decode_thread": 8.762
+    },
+    "shim_sw_anime_t36_w64_dt16_at4": {
+      "wall": 7.684,
+      "decode_thread": 3.699
+    },
+    "shim_hw_anime_t36_w64": {
+      "wall": 9.549,
+      "decode_thread": 6.47
+    },
+    "shim_multiworker_moe_sw_wk2_dt8": {
+      "wall": 11.518,
+      "decode_thread": 10.23
+    },
+    "shim_multiworker_moe_hw_wk2": {
+      "wall": 11.479,
+      "decode_thread": 10.086
+    }
+  },
+  "finding": "Pure D3D11VA decode reaches 588 fps to null on the 780M (software 540 fps to null), confirming ~500-600 fps decode-only. Delivery to CPU is the limiting factor: stdout anonymous pipes cap ~205-215 fps, named pipes ~293-316 fps, TCP loopback ~118 fps, file NUL 400-475 fps; the in-process software libavcodec path reaches 592 fps including copy and is faster than the single-threaded hardware transfer path (280 fps), and inside the concurrent STSR pipeline software in-process gives the lowest wall time (Moe 9.5 s vs 11.8 s; Anime 7.7 s vs 9.5 s at T35/T36 test configs)."
+}

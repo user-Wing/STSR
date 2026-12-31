@@ -1,0 +1,57 @@
+{
+  "host": "AMD Radeon 780M + Ryzen 7 7840HS; 120 frames seek 4424, 1920x1080->3840x2160, depth 10, stdout NUL, wall includes decode/startup",
+  "variants": [
+    {
+      "name": "anime4k-mode-a.glsl --plain",
+      "backend": "FFmpeg libplacebo custom shader (Vulkan)",
+      "wall_secs": 15.163,
+      "fps": 7.91
+    },
+    {
+      "name": "anime4k-mode-a.glsl (default)",
+      "backend": "auto -> D3D11 anime4k-mode-a.glsl.vsrhlsl (37 passes)",
+      "wall_secs": 5.612,
+      "fps": 21.38
+    },
+    {
+      "name": "anime4k-mode-a.hlsl (raw)",
+      "backend": "D3D11 (40 passes)",
+      "wall_secs": 6.398,
+      "fps": 18.76,
+      "source": "shader_baselines_780m_120f.json"
+    },
+    {
+      "name": "anime4k-mode-a.glsl.vsrhlsl",
+      "backend": "D3D11 (37 passes)",
+      "wall_secs": 5.63,
+      "fps": 21.32,
+      "source": "shader_baselines_780m_120f.json"
+    },
+    {
+      "name": "moesr-50k.glsl --plain",
+      "backend": "Vulkan compute rows=0 FP16/32 layers=7 (per stderr)",
+      "wall_secs": 18.482,
+      "fps": 6.49
+    },
+    {
+      "name": "moesr-50k.glsl (default)",
+      "backend": "Vulkan streaming KHR matrix FP16/32 (compact stream)",
+      "wall_secs": 7.606,
+      "fps": 15.78
+    },
+    {
+      "name": "moesr-50k.hlsl (raw)",
+      "backend": "D3D11 (54 passes)",
+      "wall_secs": 17.593,
+      "fps": 6.82,
+      "source": "shader_baselines_780m_120f.json"
+    },
+    {
+      "name": "moesr-50k.hlsl.vsrhlsl",
+      "backend": "D3D11 (54 passes)",
+      "wall_secs": 16.372,
+      "fps": 7.33,
+      "source": "shader_baselines_780m_120f.json"
+    }
+  ]
+}

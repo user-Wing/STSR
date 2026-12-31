@@ -1,0 +1,151 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+// P010 anchor -> affine-warped P010 (10-bit codes high-aligned in u16).
+// One invocation produces the 2x2 luma block and one CbCr pair at input
+// resolution (cx, cy), matching the P010 4:2:0 output layout.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 4) readonly buffer Src { uint src[]; };
+layout(std430, binding = 5) writeonly buffer Dst { uint dst[]; };
+layout(push_constant) uniform Params {
+    float width, height, ow, oh;
+    float a11, a12, tx, a21, a22, ty;
+    float cubic;
+} p;
+
+uint lume(ivec2 q) {
+    ivec2 r = clamp(q, ivec2(0), ivec2(int(p.ow) - 1, int(p.oh) - 1));
+    uint pair = uint(r.y) * uint(p.width) + (uint(r.x) >> 1);
+    uint word = (src[pair] >> ((uint(r.x) & 1u) * 16u)) & 0xffffu;
+    return word >> 6u;
+}
+uint nearest_luma(float sx, float sy) {
+    ivec2 q = ivec2(floor(clamp(sx, 0.0, p.ow - 1.0)), floor(clamp(sy, 0.0, p.oh - 1.0)));
+    return lume(q);
+}
+uint nearest_chroma(float sx, float sy, uint shift, uint mask) {
+    int x = int(floor(clamp(sx, 0.0, p.width - 1.0)));
+    int y = int(floor(clamp(sy, 0.0, p.height - 1.0)));
+    uint base = uint(p.width) * uint(p.height) * 2u;
+    return (src[base + uint(y) * uint(p.width) + uint(x)] >> shift) & mask;
+}
+uint bilinear_luma(float sx, float sy) {
+    float x = clamp(sx, 0.0, p.ow - 1.0);
+    float y = clamp(sy, 0.0, p.oh - 1.0);
+    int x0 = int(floor(x));
+    int y0 = int(floor(y));
+    int x1 = min(x0 + 1, int(p.ow) - 1);
+    int y1 = min(y0 + 1, int(p.oh) - 1);
+    float fx = x - float(x0);
+    float fy = y - float(y0);
+    float a = float(lume(ivec2(x0, y0))) * (1.0 - fx) + float(lume(ivec2(x1, y0))) * fx;
+    float b = float(lume(ivec2(x0, y1))) * (1.0 - fx) + float(lume(ivec2(x1, y1))) * fx;
+    return uint(round(clamp(a + (b - a) * fy, 0.0, 1023.0)));
+}
+uint cubic_luma(float sx, float sy) {
+    float x = clamp(sx, 0.0, p.ow - 1.0);
+    float y = clamp(sy, 0.0, p.oh - 1.0);
+    int x0 = int(floor(x));
+    int y0 = int(floor(y));
+    float fx = x - float(x0);
+    float fy = y - float(y0);
+    float wx[4];
+    float wy[4];
+    float fx2 = fx * fx, fx3 = fx2 * fx;
+    wx[0] = -0.5 * fx3 + fx2 - 0.5 * fx;
+    wx[1] = 1.5 * fx3 - 2.5 * fx2 + 1.0;
+    wx[2] = -1.5 * fx3 + 2.0 * fx2 + 0.5 * fx;
+    wx[3] = 0.5 * fx3 - 0.5 * fx2;
+    float fy2 = fy * fy, fy3 = fy2 * fy;
+    wy[0] = -0.5 * fy3 + fy2 - 0.5 * fy;
+    wy[1] = 1.5 * fy3 - 2.5 * fy2 + 1.0;
+    wy[2] = -1.5 * fy3 + 2.0 * fy2 + 0.5 * fy;
+    wy[3] = 0.5 * fy3 - 0.5 * fy2;
+    float sum = 0.0;
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 4; ++i)
+            sum += float(lume(ivec2(x0 + i - 1, y0 + j - 1))) * wx[i] * wy[j];
+    return uint(round(clamp(sum, 0.0, 1023.0)));
+}
+uint chroma_word(float sx, float sy, uint shift, uint mask) {
+    float x = clamp(sx, 0.0, p.width - 1.0);
+    float y = clamp(sy, 0.0, p.height - 1.0);
+    int x0 = int(floor(x));
+    int y0 = int(floor(y));
+    int x1 = min(x0 + 1, int(p.width) - 1);
+    int y1 = min(y0 + 1, int(p.height) - 1);
+    float fx = x - float(x0);
+    float fy = y - float(y0);
+    uint base = uint(p.width) * uint(p.height) * 2u;
+    float a = float((src[base + uint(y0) * uint(p.width) + uint(x0)] >> shift) & mask) * (1.0 - fx)
+            + float((src[base + uint(y0) * uint(p.width) + uint(x1)] >> shift) & mask) * fx;
+    float b = float((src[base + uint(y1) * uint(p.width) + uint(x0)] >> shift) & mask) * (1.0 - fx)
+            + float((src[base + uint(y1) * uint(p.width) + uint(x1)] >> shift) & mask) * fx;
+    return uint(round(clamp(a + (b - a) * fy, 0.0, 1023.0)));
+}
+uint chroma_cubic(float sx, float sy, uint shift, uint mask) {
+    float x = clamp(sx, 0.0, p.width - 1.0);
+    float y = clamp(sy, 0.0, p.height - 1.0);
+    int x0 = int(floor(x));
+    int y0 = int(floor(y));
+    float fx = x - float(x0);
+    float fy = y - float(y0);
+    float wx[4];
+    float wy[4];
+    float fx2 = fx * fx, fx3 = fx2 * fx;
+    wx[0] = -0.5 * fx3 + fx2 - 0.5 * fx;
+    wx[1] = 1.5 * fx3 - 2.5 * fx2 + 1.0;
+    wx[2] = -1.5 * fx3 + 2.0 * fx2 + 0.5 * fx;
+    wx[3] = 0.5 * fx3 - 0.5 * fx2;
+    float fy2 = fy * fy, fy3 = fy2 * fy;
+    wy[0] = -0.5 * fy3 + fy2 - 0.5 * fy;
+    wy[1] = 1.5 * fy3 - 2.5 * fy2 + 1.0;
+    wy[2] = -1.5 * fy3 + 2.0 * fy2 + 0.5 * fy;
+    wy[3] = 0.5 * fy3 - 0.5 * fy2;
+    uint base = uint(p.width) * uint(p.height) * 2u;
+    float sum = 0.0;
+    for (int j = 0; j < 4; ++j) {
+        int yy = clamp(y0 + j - 1, 0, int(p.height) - 1);
+        for (int i = 0; i < 4; ++i) {
+            int xx = clamp(x0 + i - 1, 0, int(p.width) - 1);
+            uint w = (src[base + uint(yy) * uint(p.width) + uint(xx)] >> shift) & mask;
+            sum += float(w) * wx[i] * wy[j];
+        }
+    }
+    return uint(round(clamp(sum, 0.0, 1023.0)));
+}
+vec2 map_luma(float outx, float outy) {
+    return vec2(
+        p.a11 * outx + p.a12 * outy + p.width + 2.0 * p.tx,
+        p.a21 * outx + p.a22 * outy + p.height + 2.0 * p.ty);
+}
+void main() {
+    ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+    if (c.x >= int(p.width) || c.y >= int(p.height)) return;
+    float outx = float(c.x * 2) - p.width;
+    float outy = float(c.y * 2) - p.height;
+    // Luma: same affine center parameterization as the CPU reference.
+    vec2 q00 = map_luma(outx, outy);
+    vec2 q10 = map_luma(outx + 1.0, outy);
+    vec2 q01 = map_luma(outx, outy + 1.0);
+    vec2 q11 = map_luma(outx + 1.0, outy + 1.0);
+    float sx = q00.x;
+    float sy = q00.y;
+    // cubic: 0=bilinear, 1=bicubic, 2=exact integer-2x nearest replication.
+    uint l0a = p.cubic > 1.5 ? nearest_luma(sx, sy) : (p.cubic > 0.5 ? cubic_luma(sx, sy) : bilinear_luma(sx, sy));
+    uint l1a = p.cubic > 1.5 ? nearest_luma(q01.x, q01.y) : (p.cubic > 0.5 ? cubic_luma(q01.x, q01.y) : bilinear_luma(q01.x, q01.y));
+    uint l0b = p.cubic > 1.5 ? nearest_luma(q10.x, q10.y) : (p.cubic > 0.5 ? cubic_luma(q10.x, q10.y) : bilinear_luma(q10.x, q10.y));
+    uint l1b = p.cubic > 1.5 ? nearest_luma(q11.x, q11.y) : (p.cubic > 0.5 ? cubic_luma(q11.x, q11.y) : bilinear_luma(q11.x, q11.y));
+    uint row0 = uint(c.y * 2) * uint(p.width) + uint(c.x);
+    uint row1 = uint(c.y * 2 + 1) * uint(p.width) + uint(c.x);
+    dst[row0] = (l0a << 6u) | ((l0b << 6u) << 16u);
+    dst[row1] = (l1a << 6u) | ((l1b << 6u) << 16u);
+    // Chroma: 4:2:0 plane at input resolution, centered on the input width/height.
+    float ccx = float(c.x) - p.width * 0.5;
+    float ccy = float(c.y) - p.height * 0.5;
+    float csx = p.a11 * ccx + p.a12 * (-p.height * 0.5) + p.width * 0.5 + p.tx;
+    float csy = p.a21 * (-p.width * 0.5) + p.a22 * ccy + p.height * 0.5 + p.ty;
+    uint u = p.cubic > 1.5 ? nearest_chroma(csx, csy, 6u, 1023u) : (p.cubic > 0.5 ? chroma_cubic(csx, csy, 6u, 1023u) : chroma_word(csx, csy, 6u, 1023u));
+    uint v = p.cubic > 1.5 ? nearest_chroma(csx, csy, 22u, 1023u) : (p.cubic > 0.5 ? chroma_cubic(csx, csy, 22u, 1023u) : chroma_word(csx, csy, 22u, 1023u));
+    uint base = uint(p.width) * uint(p.height) * 2u;
+    dst[base + uint(c.y) * uint(p.width) + uint(c.x)] = (u << 6u) | ((v << 6u) << 16u);
+}

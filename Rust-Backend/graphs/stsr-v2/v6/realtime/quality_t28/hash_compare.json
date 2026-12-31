@@ -1,0 +1,8 @@
+{
+  "bytes": 8360755200,
+  "ref_sha256": "d7f4b69bde8961eba7bef6c67146ad6776310ef450e0b934e8366ba86f4c3a03",
+  "joint_sha256": "d7f4b69bde8961eba7bef6c67146ad6776310ef450e0b934e8366ba86f4c3a03",
+  "byte_identical": true,
+  "ref_report": "C:/Private/Open Source Projects/3fui-rs-extend/Rust-Backend/graphs/stsr-v2/v6/realtime/quality_t28/ref_rife336_moe_t28.json",
+  "joint_report": "C:/Private/Open Source Projects/3fui-rs-extend/Rust-Backend/graphs/stsr-v2/v6/realtime/quality_t28/joint_rife336_moe_t28.json"
+}

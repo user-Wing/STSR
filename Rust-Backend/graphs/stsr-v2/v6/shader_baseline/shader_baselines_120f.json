@@ -1,0 +1,59 @@
+[
+  {
+    "shader": "moesr-50k.hlsl",
+    "flags": [],
+    "rc": 0,
+    "wall_secs": 20.845707000000402,
+    "fps": 5.756580959331227,
+    "stderr_tail": [
+      "D3D11 C:/PortableSoft/VS-GUI-Full/shaders/moesr-50k.hlsl passes=54 surfaces=20 storage=FP16 scale=2x",
+      "frames=120 elapsed=20.652s fps=5.81"
+    ]
+  },
+  {
+    "shader": "moesr-50k.hlsl.vsrhlsl",
+    "flags": [],
+    "rc": 0,
+    "wall_secs": 16.548171300033573,
+    "fps": 7.251556551131214,
+    "stderr_tail": [
+      "D3D11 C:/PortableSoft/VS-GUI-Full/shaders/moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x",
+      "frames=120 elapsed=16.418s fps=7.31"
+    ]
+  },
+  {
+    "shader": "anime4k-mode-a.hlsl",
+    "flags": [],
+    "rc": 0,
+    "wall_secs": 5.51750599994557,
+    "fps": 21.748956865870884,
+    "stderr_tail": [
+      "D3D11 C:/PortableSoft/VS-GUI-Full/shaders/anime4k-mode-a.glsl.vsrhlsl passes=37 surfaces=21 storage=FP16 scale=2x",
+      "frames=120 elapsed=5.384s fps=22.29"
+    ]
+  },
+  {
+    "shader": "anime4k-mode-a.hlsl",
+    "flags": [
+      "--plain"
+    ],
+    "rc": 0,
+    "wall_secs": 6.553145500016399,
+    "fps": 18.311816821356967,
+    "stderr_tail": [
+      "D3D11 C:/PortableSoft/VS-GUI-Full/shaders/anime4k-mode-a.hlsl passes=40 surfaces=24 storage=FP16 scale=2x",
+      "frames=120 elapsed=6.412s fps=18.72"
+    ]
+  },
+  {
+    "shader": "anime4k-mode-a.glsl.vsrhlsl",
+    "flags": [],
+    "rc": 0,
+    "wall_secs": 5.519181900017429,
+    "fps": 21.742352793195863,
+    "stderr_tail": [
+      "D3D11 C:/PortableSoft/VS-GUI-Full/shaders/anime4k-mode-a.glsl.vsrhlsl passes=37 surfaces=21 storage=FP16 scale=2x",
+      "frames=120 elapsed=5.382s fps=22.30"
+    ]
+  }
+]

@@ -1,0 +1,10 @@
+STSR stream pipeline: window=24 frames=1200 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+Vulkan RIFE device: AMD Radeon 780M Graphics family=0 storage16=true fp16=true
+RIFE reuse: source=601 output=1200 pairs=600 cut=5 anchor=6 full_reuse=386 rife_pairs=209 patches=211 work_ratio=0.0374 elapsed=24.493s fps=48.99
+RIFE combo shared reuse hints: output=1200 orig=605 full=386 recompute=209 luma_remaps_skipped=386
+STSR writer RIFE reuse-hint alias frames: 386
+STSR stream summary: frames=1200 windows=51 window_frames=24 reuse_hit=93.940% compute_frames=269 warp_frames=0 anchors=62 rects=750 physical_work=6.796% e2e=25.186s fps=47.647 process=25.185s engine_init=0.000s decode=24.695s planner_total=2.999s planner_over_wall=0.11908 first_plan_latency=0.951s exposed_preprocess_fraction=0.03775 first_window=16 assemble=2.458s warp=0.000s write=0.855s
+STSR shader reuse: frames=269 rects=750 draw_calls=18379 raster_pixels=11870617826 render_secs=16.598

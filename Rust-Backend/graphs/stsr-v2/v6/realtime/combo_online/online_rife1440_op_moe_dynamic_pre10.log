@@ -1,0 +1,113 @@
+Vulkan device: AMD Radeon 780M Graphics
+Sparse texture engine: AMD WIDE64 FP16/32, 1920×1080 → 3840×2160, 18px halo, full model 18 layers
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+STSR stream pipeline: window=24 frames=1440 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+Vulkan RIFE device: AMD Radeon 780M Graphics family=0 storage16=true fp16=true
+HYBRID dynamic win=0 frames=24 picked=1 budget_ms=400.0 predicted_after_ms=524.5 hybrid_cost_ms=308.4 real_scale=1.000
+HYBRID fit win=0 main_ms=774.0 hybrid_ms=416.7 real_ms=357.3 proxy_ms=216.1 observed_scale=1.653 ewma_scale=1.327
+HYBRID dynamic win=24 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=434.5 hybrid_cost_ms=308.4 real_scale=1.327
+HYBRID fit win=24 main_ms=541.9 hybrid_ms=0.0 real_ms=541.9 proxy_ms=327.6 observed_scale=1.654 ewma_scale=1.490
+HYBRID dynamic win=48 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=278.6 hybrid_cost_ms=308.4 real_scale=1.490
+HYBRID fit win=48 main_ms=342.3 hybrid_ms=0.0 real_ms=342.3 proxy_ms=186.9 observed_scale=1.831 ewma_scale=1.661
+HYBRID dynamic win=72 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=578.4 hybrid_cost_ms=308.4 real_scale=1.661
+HYBRID fit win=72 main_ms=619.9 hybrid_ms=0.0 real_ms=619.9 proxy_ms=348.2 observed_scale=1.780 ewma_scale=1.720
+HYBRID dynamic win=96 frames=24 picked=1 budget_ms=400.0 predicted_after_ms=395.6 hybrid_cost_ms=253.4 real_scale=1.720
+HYBRID fit win=96 main_ms=304.2 hybrid_ms=198.5 real_ms=105.7 proxy_ms=82.6 observed_scale=1.279 ewma_scale=1.500
+HYBRID dynamic win=120 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=253.4 real_scale=1.500
+HYBRID dynamic win=144 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=101.7 hybrid_cost_ms=253.4 real_scale=1.500
+HYBRID fit win=144 main_ms=145.4 hybrid_ms=0.0 real_ms=145.4 proxy_ms=67.8 observed_scale=2.145 ewma_scale=1.822
+HYBRID dynamic win=168 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=181.0 hybrid_cost_ms=253.4 real_scale=1.822
+HYBRID fit win=168 main_ms=182.9 hybrid_ms=0.0 real_ms=182.9 proxy_ms=99.3 observed_scale=1.841 ewma_scale=1.832
+HYBRID dynamic win=192 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=180.4 hybrid_cost_ms=253.4 real_scale=1.832
+HYBRID fit win=192 main_ms=162.5 hybrid_ms=0.0 real_ms=162.5 proxy_ms=98.5 observed_scale=1.650 ewma_scale=1.741
+HYBRID dynamic win=216 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=74.9 hybrid_cost_ms=253.4 real_scale=1.741
+HYBRID fit win=216 main_ms=112.9 hybrid_ms=0.0 real_ms=112.9 proxy_ms=43.0 observed_scale=2.624 ewma_scale=2.183
+HYBRID dynamic win=240 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=255.9 hybrid_cost_ms=253.4 real_scale=2.183
+HYBRID fit win=240 main_ms=207.2 hybrid_ms=0.0 real_ms=207.2 proxy_ms=117.2 observed_scale=1.767 ewma_scale=1.975
+HYBRID dynamic win=264 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=177.2 hybrid_cost_ms=253.4 real_scale=1.975
+HYBRID fit win=264 main_ms=152.1 hybrid_ms=0.0 real_ms=152.1 proxy_ms=89.8 observed_scale=1.694 ewma_scale=1.835
+HYBRID dynamic win=288 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=132.2 hybrid_cost_ms=253.4 real_scale=1.835
+HYBRID fit win=288 main_ms=260.6 hybrid_ms=0.0 real_ms=260.6 proxy_ms=72.1 observed_scale=3.617 ewma_scale=2.726
+HYBRID dynamic win=312 frames=24 picked=1 budget_ms=400.0 predicted_after_ms=301.7 hybrid_cost_ms=244.4 real_scale=2.726
+HYBRID fit win=312 main_ms=273.7 hybrid_ms=235.3 real_ms=38.4 proxy_ms=21.0 observed_scale=1.827 ewma_scale=2.276
+HYBRID dynamic win=336 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=244.4 real_scale=2.276
+HYBRID dynamic win=360 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=244.4 real_scale=2.276
+HYBRID dynamic win=384 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=244.4 real_scale=2.276
+HYBRID dynamic win=408 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=244.4 real_scale=2.276
+HYBRID dynamic win=432 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=48.6 hybrid_cost_ms=244.4 real_scale=2.276
+HYBRID fit win=432 main_ms=83.4 hybrid_ms=0.0 real_ms=83.4 proxy_ms=21.3 observed_scale=3.905 ewma_scale=3.091
+HYBRID dynamic win=456 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=311.4 hybrid_cost_ms=244.4 real_scale=3.091
+HYBRID fit win=456 main_ms=213.0 hybrid_ms=0.0 real_ms=213.0 proxy_ms=100.7 observed_scale=2.114 ewma_scale=2.603
+HYBRID dynamic win=480 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=187.5 hybrid_cost_ms=244.4 real_scale=2.603
+HYBRID fit win=480 main_ms=138.9 hybrid_ms=0.0 real_ms=138.9 proxy_ms=72.1 observed_scale=1.928 ewma_scale=2.265
+HYBRID dynamic win=504 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=163.2 hybrid_cost_ms=244.4 real_scale=2.265
+HYBRID fit win=504 main_ms=187.5 hybrid_ms=0.0 real_ms=187.5 proxy_ms=72.1 observed_scale=2.602 ewma_scale=2.434
+HYBRID dynamic win=528 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=175.4 hybrid_cost_ms=244.4 real_scale=2.434
+HYBRID fit win=528 main_ms=145.0 hybrid_ms=0.0 real_ms=145.0 proxy_ms=72.1 observed_scale=2.013 ewma_scale=2.223
+HYBRID dynamic win=552 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=160.2 hybrid_cost_ms=244.4 real_scale=2.223
+HYBRID fit win=552 main_ms=233.3 hybrid_ms=0.0 real_ms=233.3 proxy_ms=72.1 observed_scale=3.238 ewma_scale=2.731
+HYBRID dynamic win=576 frames=24 picked=6 budget_ms=400.0 predicted_after_ms=1314.7 hybrid_cost_ms=203.6 real_scale=2.731
+HYBRID fit win=576 main_ms=1335.9 hybrid_ms=1267.6 real_ms=68.3 proxy_ms=34.0 observed_scale=2.007 ewma_scale=2.369
+HYBRID dynamic win=600 frames=24 picked=5 budget_ms=400.0 predicted_after_ms=1209.5 hybrid_cost_ms=200.4 real_scale=2.369
+HYBRID fit win=600 main_ms=1196.3 hybrid_ms=1049.3 real_ms=147.0 proxy_ms=87.7 observed_scale=1.676 ewma_scale=2.023
+HYBRID dynamic win=624 frames=24 picked=3 budget_ms=400.0 predicted_after_ms=1401.8 hybrid_cost_ms=199.7 real_scale=2.023
+HYBRID fit win=624 main_ms=1117.4 hybrid_ms=592.9 real_ms=524.5 proxy_ms=396.9 observed_scale=1.321 ewma_scale=1.672
+HYBRID dynamic win=648 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=199.7 real_scale=1.672
+HYBRID dynamic win=672 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=35.1 hybrid_cost_ms=199.7 real_scale=1.672
+HYBRID fit win=672 main_ms=63.8 hybrid_ms=0.0 real_ms=63.8 proxy_ms=21.0 observed_scale=3.038 ewma_scale=2.355
+HYBRID dynamic win=696 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=14.1 hybrid_cost_ms=199.7 real_scale=2.355
+HYBRID fit win=696 main_ms=22.4 hybrid_ms=0.0 real_ms=22.4 proxy_ms=6.0 observed_scale=3.725 ewma_scale=3.040
+HYBRID dynamic win=720 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=199.7 real_scale=3.040
+HYBRID dynamic win=744 frames=24 picked=1 budget_ms=400.0 predicted_after_ms=1258.3 hybrid_cost_ms=205.5 real_scale=3.040
+HYBRID fit win=744 main_ms=782.7 hybrid_ms=211.3 real_ms=571.4 proxy_ms=346.3 observed_scale=1.650 ewma_scale=2.345
+HYBRID dynamic win=768 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=1128.9 hybrid_cost_ms=205.5 real_scale=2.345
+HYBRID fit win=768 main_ms=886.6 hybrid_ms=0.0 real_ms=886.6 proxy_ms=481.4 observed_scale=1.842 ewma_scale=2.093
+HYBRID dynamic win=792 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=1029.8 hybrid_cost_ms=205.5 real_scale=2.093
+HYBRID fit win=792 main_ms=946.1 hybrid_ms=0.0 real_ms=946.1 proxy_ms=491.9 observed_scale=1.923 ewma_scale=2.008
+HYBRID dynamic win=816 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=774.2 hybrid_cost_ms=205.5 real_scale=2.008
+HYBRID fit win=816 main_ms=620.5 hybrid_ms=0.0 real_ms=620.5 proxy_ms=385.5 observed_scale=1.610 ewma_scale=1.809
+HYBRID dynamic win=840 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=875.4 hybrid_cost_ms=205.5 real_scale=1.809
+HYBRID fit win=840 main_ms=655.0 hybrid_ms=0.0 real_ms=655.0 proxy_ms=483.9 observed_scale=1.353 ewma_scale=1.581
+HYBRID dynamic win=864 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=765.2 hybrid_cost_ms=205.5 real_scale=1.581
+HYBRID fit win=864 main_ms=652.7 hybrid_ms=0.0 real_ms=652.7 proxy_ms=483.9 observed_scale=1.349 ewma_scale=1.465
+HYBRID dynamic win=888 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=709.0 hybrid_cost_ms=205.5 real_scale=1.465
+HYBRID fit win=888 main_ms=673.3 hybrid_ms=0.0 real_ms=673.3 proxy_ms=483.9 observed_scale=1.391 ewma_scale=1.428
+HYBRID dynamic win=912 frames=24 picked=1 budget_ms=400.0 predicted_after_ms=332.6 hybrid_cost_ms=209.5 real_scale=1.428
+HYBRID fit win=912 main_ms=305.9 hybrid_ms=213.5 real_ms=92.4 proxy_ms=86.2 observed_scale=1.071 ewma_scale=1.250
+HYBRID dynamic win=936 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=960 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=984 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1008 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1032 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1056 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1080 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1104 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1128 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1152 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=0.0 hybrid_cost_ms=209.5 real_scale=1.250
+HYBRID dynamic win=1176 frames=24 picked=1 budget_ms=400.0 predicted_after_ms=242.1 hybrid_cost_ms=206.3 real_scale=1.250
+HYBRID fit win=1176 main_ms=261.5 hybrid_ms=203.1 real_ms=58.5 proxy_ms=28.7 observed_scale=2.039 ewma_scale=1.644
+HYBRID dynamic win=1200 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=175.4 hybrid_cost_ms=206.3 real_scale=1.644
+HYBRID fit win=1200 main_ms=232.5 hybrid_ms=0.0 real_ms=232.5 proxy_ms=106.7 observed_scale=2.180 ewma_scale=1.912
+HYBRID dynamic win=1224 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=282.4 hybrid_cost_ms=206.3 real_scale=1.912
+HYBRID fit win=1224 main_ms=311.2 hybrid_ms=0.0 real_ms=311.2 proxy_ms=147.7 observed_scale=2.107 ewma_scale=2.010
+HYBRID dynamic win=1248 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=301.4 hybrid_cost_ms=206.3 real_scale=2.010
+HYBRID fit win=1248 main_ms=280.7 hybrid_ms=0.0 real_ms=280.7 proxy_ms=149.9 observed_scale=1.872 ewma_scale=1.941
+HYBRID dynamic win=1272 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=474.5 hybrid_cost_ms=206.3 real_scale=1.941
+HYBRID fit win=1272 main_ms=353.1 hybrid_ms=0.0 real_ms=353.1 proxy_ms=244.5 observed_scale=1.444 ewma_scale=1.693
+HYBRID dynamic win=1296 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=370.2 hybrid_cost_ms=206.3 real_scale=1.693
+HYBRID fit win=1296 main_ms=354.7 hybrid_ms=0.0 real_ms=354.7 proxy_ms=218.7 observed_scale=1.622 ewma_scale=1.657
+HYBRID dynamic win=1320 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=391.7 hybrid_cost_ms=206.3 real_scale=1.657
+HYBRID fit win=1320 main_ms=365.3 hybrid_ms=0.0 real_ms=365.3 proxy_ms=236.3 observed_scale=1.546 ewma_scale=1.601
+HYBRID dynamic win=1344 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=380.8 hybrid_cost_ms=206.3 real_scale=1.601
+HYBRID fit win=1344 main_ms=616.7 hybrid_ms=0.0 real_ms=616.7 proxy_ms=237.8 observed_scale=2.594 ewma_scale=2.098
+HYBRID dynamic win=1368 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=504.7 hybrid_cost_ms=206.3 real_scale=2.098
+RIFE reuse: source=721 output=1440 pairs=720 cut=5 anchor=6 full_reuse=285 rife_pairs=430 patches=443 work_ratio=0.0616 elapsed=38.785s fps=37.13
+HYBRID fit win=1368 main_ms=2001.7 hybrid_ms=0.0 real_ms=2001.7 proxy_ms=240.6 observed_scale=8.000 ewma_scale=5.049
+HYBRID dynamic win=1392 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=1329.1 hybrid_cost_ms=206.3 real_scale=5.049
+HYBRID fit win=1392 main_ms=231.8 hybrid_ms=0.0 real_ms=231.8 proxy_ms=263.3 observed_scale=0.880 ewma_scale=2.965
+HYBRID dynamic win=1416 frames=24 picked=0 budget_ms=400.0 predicted_after_ms=733.7 hybrid_cost_ms=206.3 real_scale=2.965
+HYBRID fit win=1416 main_ms=232.5 hybrid_ms=0.0 real_ms=232.5 proxy_ms=247.5 observed_scale=0.940 ewma_scale=1.952
+STSR window warp backend: gpu=69 cpu=0
+STSR writer identity-reuse frames: 14
+STSR stream summary: frames=1440 windows=60 window_frames=24 reuse_hit=99.152% compute_frames=623 warp_frames=69 anchors=9 rects=1536 physical_work=1.507% e2e=44.952s fps=32.167 process=44.766s engine_init=0.182s decode=39.003s planner_total=4.218s planner_over_wall=0.09423 first_plan_latency=1.439s exposed_preprocess_fraction=0.03213 first_window=24 assemble=15.636s warp=0.535s write=0.967s

@@ -1,0 +1,1154 @@
+{
+ "0-30_K2": {
+  "26": {
+   "min": 38.26,
+   "mean": 123.45,
+   "below30": 0,
+   "reuse_pct": 89.0,
+   "compute_pct": 61.0
+  },
+  "28": {
+   "min": 40.46,
+   "mean": 124.35,
+   "below30": 0,
+   "reuse_pct": 88.2,
+   "compute_pct": 61.8
+  },
+  "30": {
+   "min": 41.64,
+   "mean": 124.96,
+   "below30": 0,
+   "reuse_pct": 87.8,
+   "compute_pct": 62.2
+  },
+  "32": {
+   "min": 42.65,
+   "mean": 125.67,
+   "below30": 0,
+   "reuse_pct": 87.3,
+   "compute_pct": 62.7
+  },
+  "34": {
+   "min": 43.55,
+   "mean": 126.34,
+   "below30": 0,
+   "reuse_pct": 86.8,
+   "compute_pct": 63.2
+  },
+  "36": {
+   "min": 44.32,
+   "mean": 127.01,
+   "below30": 0,
+   "reuse_pct": 86.4,
+   "compute_pct": 63.6
+  },
+  "38": {
+   "min": 46.17,
+   "mean": 127.54,
+   "below30": 0,
+   "reuse_pct": 86.0,
+   "compute_pct": 64.0
+  },
+  "40": {
+   "min": 47.83,
+   "mean": 128.03,
+   "below30": 0,
+   "reuse_pct": 85.6,
+   "compute_pct": 64.4
+  },
+  "42": {
+   "min": 53.6,
+   "mean": 128.48,
+   "below30": 0,
+   "reuse_pct": 85.2,
+   "compute_pct": 64.8
+  },
+  "45": {
+   "min": 55.96,
+   "mean": 133.26,
+   "below30": 0,
+   "reuse_pct": 83.9,
+   "compute_pct": 66.1
+  }
+ },
+ "0-30_K3": {
+  "26": {
+   "min": 39.34,
+   "mean": 99.63,
+   "below30": 0,
+   "reuse_pct": 86.0,
+   "compute_pct": 47.3
+  },
+  "28": {
+   "min": 40.63,
+   "mean": 100.54,
+   "below30": 0,
+   "reuse_pct": 85.3,
+   "compute_pct": 48.1
+  },
+  "30": {
+   "min": 41.63,
+   "mean": 101.09,
+   "below30": 0,
+   "reuse_pct": 84.8,
+   "compute_pct": 48.5
+  },
+  "32": {
+   "min": 42.65,
+   "mean": 101.74,
+   "below30": 0,
+   "reuse_pct": 84.4,
+   "compute_pct": 49.0
+  },
+  "34": {
+   "min": 43.54,
+   "mean": 102.47,
+   "below30": 0,
+   "reuse_pct": 84.0,
+   "compute_pct": 49.4
+  },
+  "36": {
+   "min": 44.31,
+   "mean": 103.12,
+   "below30": 0,
+   "reuse_pct": 83.7,
+   "compute_pct": 49.7
+  },
+  "38": {
+   "min": 45.89,
+   "mean": 103.7,
+   "below30": 0,
+   "reuse_pct": 83.4,
+   "compute_pct": 49.9
+  },
+  "40": {
+   "min": 47.81,
+   "mean": 104.02,
+   "below30": 0,
+   "reuse_pct": 83.2,
+   "compute_pct": 50.2
+  },
+  "42": {
+   "min": 53.6,
+   "mean": 104.55,
+   "below30": 0,
+   "reuse_pct": 82.8,
+   "compute_pct": 50.5
+  },
+  "45": {
+   "min": 55.44,
+   "mean": 113.4,
+   "below30": 0,
+   "reuse_pct": 81.7,
+   "compute_pct": 51.6
+  }
+ },
+ "0-30_K4": {
+  "26": {
+   "min": 38.83,
+   "mean": 83.58,
+   "below30": 0,
+   "reuse_pct": 82.4,
+   "compute_pct": 42.6
+  },
+  "28": {
+   "min": 39.96,
+   "mean": 84.75,
+   "below30": 0,
+   "reuse_pct": 81.4,
+   "compute_pct": 43.6
+  },
+  "30": {
+   "min": 41.34,
+   "mean": 85.89,
+   "below30": 0,
+   "reuse_pct": 80.4,
+   "compute_pct": 44.6
+  },
+  "32": {
+   "min": 42.64,
+   "mean": 87.05,
+   "below30": 0,
+   "reuse_pct": 79.5,
+   "compute_pct": 45.5
+  },
+  "34": {
+   "min": 43.54,
+   "mean": 88.17,
+   "below30": 0,
+   "reuse_pct": 78.6,
+   "compute_pct": 46.4
+  },
+  "36": {
+   "min": 44.31,
+   "mean": 89.14,
+   "below30": 0,
+   "reuse_pct": 77.9,
+   "compute_pct": 47.1
+  },
+  "38": {
+   "min": 45.89,
+   "mean": 90.17,
+   "below30": 0,
+   "reuse_pct": 76.9,
+   "compute_pct": 48.1
+  },
+  "40": {
+   "min": 47.65,
+   "mean": 91.17,
+   "below30": 0,
+   "reuse_pct": 75.9,
+   "compute_pct": 49.1
+  },
+  "42": {
+   "min": 51.72,
+   "mean": 92.23,
+   "below30": 0,
+   "reuse_pct": 74.8,
+   "compute_pct": 50.2
+  },
+  "45": {
+   "min": 55.49,
+   "mean": 97.87,
+   "below30": 0,
+   "reuse_pct": 72.2,
+   "compute_pct": 52.8
+  }
+ },
+ "0-30_K6": {
+  "26": {
+   "min": 38.88,
+   "mean": 70.65,
+   "below30": 0,
+   "reuse_pct": 71.5,
+   "compute_pct": 45.2
+  },
+  "28": {
+   "min": 40.44,
+   "mean": 72.15,
+   "below30": 0,
+   "reuse_pct": 70.3,
+   "compute_pct": 46.4
+  },
+  "30": {
+   "min": 41.63,
+   "mean": 73.43,
+   "below30": 0,
+   "reuse_pct": 69.3,
+   "compute_pct": 47.4
+  },
+  "32": {
+   "min": 42.21,
+   "mean": 74.52,
+   "below30": 0,
+   "reuse_pct": 68.4,
+   "compute_pct": 48.2
+  },
+  "34": {
+   "min": 43.22,
+   "mean": 76.31,
+   "below30": 0,
+   "reuse_pct": 67.3,
+   "compute_pct": 49.3
+  },
+  "36": {
+   "min": 44.31,
+   "mean": 77.6,
+   "below30": 0,
+   "reuse_pct": 66.5,
+   "compute_pct": 50.1
+  },
+  "38": {
+   "min": 45.89,
+   "mean": 79.13,
+   "below30": 0,
+   "reuse_pct": 65.7,
+   "compute_pct": 51.0
+  },
+  "40": {
+   "min": 47.62,
+   "mean": 79.77,
+   "below30": 0,
+   "reuse_pct": 65.0,
+   "compute_pct": 51.7
+  },
+  "42": {
+   "min": 51.67,
+   "mean": 80.77,
+   "below30": 0,
+   "reuse_pct": 64.1,
+   "compute_pct": 52.5
+  },
+  "45": {
+   "min": 55.36,
+   "mean": 101.3,
+   "below30": 0,
+   "reuse_pct": 61.7,
+   "compute_pct": 54.9
+  }
+ },
+ "31-123_K3": {
+  "26": {
+   "min": 38.78,
+   "mean": 93.29,
+   "below30": 0,
+   "reuse_pct": 100.0,
+   "compute_pct": 33.3
+  },
+  "28": {
+   "min": 38.78,
+   "mean": 93.29,
+   "below30": 0,
+   "reuse_pct": 100.0,
+   "compute_pct": 33.3
+  },
+  "30": {
+   "min": 38.78,
+   "mean": 93.29,
+   "below30": 0,
+   "reuse_pct": 100.0,
+   "compute_pct": 33.3
+  },
+  "32": {
+   "min": 39.15,
+   "mean": 93.43,
+   "below30": 0,
+   "reuse_pct": 99.8,
+   "compute_pct": 33.5
+  },
+  "34": {
+   "min": 40.52,
+   "mean": 94.06,
+   "below30": 0,
+   "reuse_pct": 98.4,
+   "compute_pct": 34.9
+  },
+  "36": {
+   "min": 41.57,
+   "mean": 94.86,
+   "below30": 0,
+   "reuse_pct": 96.3,
+   "compute_pct": 37.0
+  },
+  "38": {
+   "min": 43.59,
+   "mean": 96.17,
+   "below30": 0,
+   "reuse_pct": 92.5,
+   "compute_pct": 40.8
+  },
+  "40": {
+   "min": 45.54,
+   "mean": 97.69,
+   "below30": 0,
+   "reuse_pct": 86.2,
+   "compute_pct": 47.1
+  },
+  "42": {
+   "min": 48.91,
+   "mean": 99.88,
+   "below30": 0,
+   "reuse_pct": 78.3,
+   "compute_pct": 55.0
+  },
+  "45": {
+   "min": 53.72,
+   "mean": 103.38,
+   "below30": 0,
+   "reuse_pct": 65.2,
+   "compute_pct": 68.1
+  }
+ },
+ "31-123_K4": {
+  "26": {
+   "min": 38.64,
+   "mean": 79.77,
+   "below30": 0,
+   "reuse_pct": 97.1,
+   "compute_pct": 27.9
+  },
+  "28": {
+   "min": 38.67,
+   "mean": 79.93,
+   "below30": 0,
+   "reuse_pct": 97.0,
+   "compute_pct": 28.0
+  },
+  "30": {
+   "min": 38.78,
+   "mean": 80.09,
+   "below30": 0,
+   "reuse_pct": 96.8,
+   "compute_pct": 28.2
+  },
+  "32": {
+   "min": 39.15,
+   "mean": 80.42,
+   "below30": 0,
+   "reuse_pct": 96.2,
+   "compute_pct": 28.8
+  },
+  "34": {
+   "min": 40.56,
+   "mean": 81.21,
+   "below30": 0,
+   "reuse_pct": 94.6,
+   "compute_pct": 30.4
+  },
+  "36": {
+   "min": 41.54,
+   "mean": 82.2,
+   "below30": 0,
+   "reuse_pct": 92.0,
+   "compute_pct": 33.0
+  },
+  "38": {
+   "min": 43.59,
+   "mean": 83.75,
+   "below30": 0,
+   "reuse_pct": 87.6,
+   "compute_pct": 37.4
+  },
+  "40": {
+   "min": 45.6,
+   "mean": 86.02,
+   "below30": 0,
+   "reuse_pct": 80.2,
+   "compute_pct": 44.8
+  },
+  "42": {
+   "min": 48.91,
+   "mean": 88.59,
+   "below30": 0,
+   "reuse_pct": 70.6,
+   "compute_pct": 54.4
+  },
+  "45": {
+   "min": 53.8,
+   "mean": 96.56,
+   "below30": 0,
+   "reuse_pct": 55.4,
+   "compute_pct": 69.6
+  }
+ },
+ "31-123_K5": {
+  "26": {
+   "min": 38.4,
+   "mean": 71.67,
+   "below30": 0,
+   "reuse_pct": 98.1,
+   "compute_pct": 21.9
+  },
+  "28": {
+   "min": 38.67,
+   "mean": 71.82,
+   "below30": 0,
+   "reuse_pct": 97.9,
+   "compute_pct": 22.1
+  },
+  "30": {
+   "min": 38.78,
+   "mean": 72.02,
+   "below30": 0,
+   "reuse_pct": 97.5,
+   "compute_pct": 22.5
+  },
+  "32": {
+   "min": 39.15,
+   "mean": 72.33,
+   "below30": 0,
+   "reuse_pct": 96.8,
+   "compute_pct": 23.2
+  },
+  "34": {
+   "min": 40.36,
+   "mean": 73.08,
+   "below30": 0,
+   "reuse_pct": 95.2,
+   "compute_pct": 24.8
+  },
+  "36": {
+   "min": 41.54,
+   "mean": 74.12,
+   "below30": 0,
+   "reuse_pct": 92.5,
+   "compute_pct": 27.5
+  },
+  "38": {
+   "min": 43.58,
+   "mean": 75.92,
+   "below30": 0,
+   "reuse_pct": 87.4,
+   "compute_pct": 32.6
+  },
+  "40": {
+   "min": 45.66,
+   "mean": 78.22,
+   "below30": 0,
+   "reuse_pct": 79.6,
+   "compute_pct": 40.4
+  },
+  "42": {
+   "min": 48.88,
+   "mean": 81.04,
+   "below30": 0,
+   "reuse_pct": 68.8,
+   "compute_pct": 51.2
+  },
+  "45": {
+   "min": 53.36,
+   "mean": 88.38,
+   "below30": 0,
+   "reuse_pct": 50.3,
+   "compute_pct": 69.7
+  }
+ },
+ "31-123_K6": {
+  "26": {
+   "min": 37.83,
+   "mean": 66.21,
+   "below30": 0,
+   "reuse_pct": 97.1,
+   "compute_pct": 19.6
+  },
+  "28": {
+   "min": 38.67,
+   "mean": 66.49,
+   "below30": 0,
+   "reuse_pct": 96.7,
+   "compute_pct": 20.0
+  },
+  "30": {
+   "min": 38.78,
+   "mean": 66.73,
+   "below30": 0,
+   "reuse_pct": 96.3,
+   "compute_pct": 20.4
+  },
+  "32": {
+   "min": 39.15,
+   "mean": 67.09,
+   "below30": 0,
+   "reuse_pct": 95.6,
+   "compute_pct": 21.1
+  },
+  "34": {
+   "min": 40.56,
+   "mean": 67.96,
+   "below30": 0,
+   "reuse_pct": 93.8,
+   "compute_pct": 22.8
+  },
+  "36": {
+   "min": 41.59,
+   "mean": 69.09,
+   "below30": 0,
+   "reuse_pct": 91.0,
+   "compute_pct": 25.7
+  },
+  "38": {
+   "min": 43.59,
+   "mean": 71.03,
+   "below30": 0,
+   "reuse_pct": 85.7,
+   "compute_pct": 31.0
+  },
+  "40": {
+   "min": 45.6,
+   "mean": 73.61,
+   "below30": 0,
+   "reuse_pct": 77.5,
+   "compute_pct": 39.2
+  },
+  "42": {
+   "min": 48.91,
+   "mean": 76.5,
+   "below30": 0,
+   "reuse_pct": 66.5,
+   "compute_pct": 50.2
+  },
+  "45": {
+   "min": 53.8,
+   "mean": 85.48,
+   "below30": 0,
+   "reuse_pct": 45.5,
+   "compute_pct": 71.2
+  }
+ },
+ "124-249_K4": {
+  "26": {
+   "min": 35.37,
+   "mean": 85.05,
+   "below30": 0,
+   "reuse_pct": 94.8,
+   "compute_pct": 30.2
+  },
+  "28": {
+   "min": 37.11,
+   "mean": 85.74,
+   "below30": 0,
+   "reuse_pct": 94.0,
+   "compute_pct": 31.0
+  },
+  "30": {
+   "min": 39.59,
+   "mean": 86.43,
+   "below30": 0,
+   "reuse_pct": 93.3,
+   "compute_pct": 31.7
+  },
+  "32": {
+   "min": 42.3,
+   "mean": 87.35,
+   "below30": 0,
+   "reuse_pct": 92.6,
+   "compute_pct": 32.4
+  },
+  "34": {
+   "min": 44.41,
+   "mean": 88.64,
+   "below30": 0,
+   "reuse_pct": 91.8,
+   "compute_pct": 33.2
+  },
+  "36": {
+   "min": 47.05,
+   "mean": 89.4,
+   "below30": 0,
+   "reuse_pct": 91.3,
+   "compute_pct": 33.7
+  },
+  "38": {
+   "min": 49.99,
+   "mean": 90.37,
+   "below30": 0,
+   "reuse_pct": 90.6,
+   "compute_pct": 34.4
+  },
+  "40": {
+   "min": 52.22,
+   "mean": 90.91,
+   "below30": 0,
+   "reuse_pct": 90.1,
+   "compute_pct": 34.9
+  },
+  "42": {
+   "min": 53.38,
+   "mean": 91.54,
+   "below30": 0,
+   "reuse_pct": 89.5,
+   "compute_pct": 35.5
+  },
+  "45": {
+   "min": 53.87,
+   "mean": 92.17,
+   "below30": 0,
+   "reuse_pct": 88.5,
+   "compute_pct": 36.5
+  }
+ },
+ "124-249_K6": {
+  "26": {
+   "min": 35.75,
+   "mean": 73.03,
+   "below30": 0,
+   "reuse_pct": 96.2,
+   "compute_pct": 20.5
+  },
+  "28": {
+   "min": 37.16,
+   "mean": 73.61,
+   "below30": 0,
+   "reuse_pct": 95.4,
+   "compute_pct": 21.2
+  },
+  "30": {
+   "min": 39.62,
+   "mean": 74.16,
+   "below30": 0,
+   "reuse_pct": 94.8,
+   "compute_pct": 21.9
+  },
+  "32": {
+   "min": 42.14,
+   "mean": 75.0,
+   "below30": 0,
+   "reuse_pct": 94.0,
+   "compute_pct": 22.7
+  },
+  "34": {
+   "min": 44.42,
+   "mean": 76.16,
+   "below30": 0,
+   "reuse_pct": 93.3,
+   "compute_pct": 23.4
+  },
+  "36": {
+   "min": 46.97,
+   "mean": 76.96,
+   "below30": 0,
+   "reuse_pct": 92.6,
+   "compute_pct": 24.0
+  },
+  "38": {
+   "min": 49.99,
+   "mean": 77.87,
+   "below30": 0,
+   "reuse_pct": 91.9,
+   "compute_pct": 24.8
+  },
+  "40": {
+   "min": 51.86,
+   "mean": 78.46,
+   "below30": 0,
+   "reuse_pct": 91.3,
+   "compute_pct": 25.3
+  },
+  "42": {
+   "min": 53.38,
+   "mean": 79.08,
+   "below30": 0,
+   "reuse_pct": 90.6,
+   "compute_pct": 26.1
+  },
+  "45": {
+   "min": 53.68,
+   "mean": 79.55,
+   "below30": 0,
+   "reuse_pct": 89.6,
+   "compute_pct": 27.1
+  }
+ },
+ "124-249_K8": {
+  "26": {
+   "min": 35.37,
+   "mean": 64.91,
+   "below30": 0,
+   "reuse_pct": 91.6,
+   "compute_pct": 20.9
+  },
+  "28": {
+   "min": 37.13,
+   "mean": 65.91,
+   "below30": 0,
+   "reuse_pct": 90.4,
+   "compute_pct": 22.1
+  },
+  "30": {
+   "min": 39.57,
+   "mean": 66.83,
+   "below30": 0,
+   "reuse_pct": 89.5,
+   "compute_pct": 23.0
+  },
+  "32": {
+   "min": 42.07,
+   "mean": 68.05,
+   "below30": 0,
+   "reuse_pct": 88.5,
+   "compute_pct": 24.0
+  },
+  "34": {
+   "min": 44.41,
+   "mean": 69.47,
+   "below30": 0,
+   "reuse_pct": 87.5,
+   "compute_pct": 25.0
+  },
+  "36": {
+   "min": 47.02,
+   "mean": 70.45,
+   "below30": 0,
+   "reuse_pct": 86.7,
+   "compute_pct": 25.8
+  },
+  "38": {
+   "min": 50.45,
+   "mean": 71.71,
+   "below30": 0,
+   "reuse_pct": 85.8,
+   "compute_pct": 26.7
+  },
+  "40": {
+   "min": 52.18,
+   "mean": 72.43,
+   "below30": 0,
+   "reuse_pct": 85.2,
+   "compute_pct": 27.3
+  },
+  "42": {
+   "min": 53.24,
+   "mean": 73.31,
+   "below30": 0,
+   "reuse_pct": 84.4,
+   "compute_pct": 28.1
+  },
+  "45": {
+   "min": 53.65,
+   "mean": 74.0,
+   "below30": 0,
+   "reuse_pct": 83.0,
+   "compute_pct": 29.5
+  }
+ },
+ "124-249_K12": {
+  "26": {
+   "min": 36.02,
+   "mean": 58.65,
+   "below30": 0,
+   "reuse_pct": 88.1,
+   "compute_pct": 20.2
+  },
+  "28": {
+   "min": 38.43,
+   "mean": 59.73,
+   "below30": 0,
+   "reuse_pct": 86.9,
+   "compute_pct": 21.4
+  },
+  "30": {
+   "min": 39.62,
+   "mean": 60.8,
+   "below30": 0,
+   "reuse_pct": 85.9,
+   "compute_pct": 22.4
+  },
+  "32": {
+   "min": 42.6,
+   "mean": 62.11,
+   "below30": 0,
+   "reuse_pct": 85.0,
+   "compute_pct": 23.4
+  },
+  "34": {
+   "min": 45.6,
+   "mean": 63.59,
+   "below30": 0,
+   "reuse_pct": 84.1,
+   "compute_pct": 24.3
+  },
+  "36": {
+   "min": 47.43,
+   "mean": 64.66,
+   "below30": 0,
+   "reuse_pct": 83.3,
+   "compute_pct": 25.0
+  },
+  "38": {
+   "min": 49.99,
+   "mean": 65.94,
+   "below30": 0,
+   "reuse_pct": 82.5,
+   "compute_pct": 25.8
+  },
+  "40": {
+   "min": 52.78,
+   "mean": 66.8,
+   "below30": 0,
+   "reuse_pct": 81.9,
+   "compute_pct": 26.4
+  },
+  "42": {
+   "min": 53.18,
+   "mean": 67.56,
+   "below30": 0,
+   "reuse_pct": 81.1,
+   "compute_pct": 27.3
+  },
+  "45": {
+   "min": 53.57,
+   "mean": 68.36,
+   "below30": 0,
+   "reuse_pct": 79.7,
+   "compute_pct": 28.6
+  }
+ },
+ "250-381_K4": {
+  "26": {
+   "min": 37.28,
+   "mean": 88.81,
+   "below30": 0,
+   "reuse_pct": 97.4,
+   "compute_pct": 27.6
+  },
+  "28": {
+   "min": 40.9,
+   "mean": 89.21,
+   "below30": 0,
+   "reuse_pct": 97.0,
+   "compute_pct": 28.0
+  },
+  "30": {
+   "min": 43.21,
+   "mean": 89.54,
+   "below30": 0,
+   "reuse_pct": 96.7,
+   "compute_pct": 28.3
+  },
+  "32": {
+   "min": 45.17,
+   "mean": 89.97,
+   "below30": 0,
+   "reuse_pct": 96.4,
+   "compute_pct": 28.6
+  },
+  "34": {
+   "min": 48.15,
+   "mean": 90.31,
+   "below30": 0,
+   "reuse_pct": 96.2,
+   "compute_pct": 28.8
+  },
+  "36": {
+   "min": 50.69,
+   "mean": 90.63,
+   "below30": 0,
+   "reuse_pct": 96.0,
+   "compute_pct": 29.0
+  },
+  "38": {
+   "min": 52.34,
+   "mean": 90.84,
+   "below30": 0,
+   "reuse_pct": 95.8,
+   "compute_pct": 29.2
+  },
+  "40": {
+   "min": 53.25,
+   "mean": 91.06,
+   "below30": 0,
+   "reuse_pct": 95.7,
+   "compute_pct": 29.3
+  },
+  "42": {
+   "min": 53.25,
+   "mean": 91.19,
+   "below30": 0,
+   "reuse_pct": 95.5,
+   "compute_pct": 29.5
+  },
+  "45": {
+   "min": 53.25,
+   "mean": 91.27,
+   "below30": 0,
+   "reuse_pct": 95.3,
+   "compute_pct": 29.7
+  }
+ },
+ "250-381_K6": {
+  "26": {
+   "min": 37.28,
+   "mean": 74.93,
+   "below30": 0,
+   "reuse_pct": 94.6,
+   "compute_pct": 22.1
+  },
+  "28": {
+   "min": 40.9,
+   "mean": 75.65,
+   "below30": 0,
+   "reuse_pct": 93.9,
+   "compute_pct": 22.7
+  },
+  "30": {
+   "min": 43.34,
+   "mean": 76.36,
+   "below30": 0,
+   "reuse_pct": 93.4,
+   "compute_pct": 23.3
+  },
+  "32": {
+   "min": 45.64,
+   "mean": 77.07,
+   "below30": 0,
+   "reuse_pct": 93.0,
+   "compute_pct": 23.7
+  },
+  "34": {
+   "min": 48.22,
+   "mean": 77.64,
+   "below30": 0,
+   "reuse_pct": 92.7,
+   "compute_pct": 24.0
+  },
+  "36": {
+   "min": 50.69,
+   "mean": 78.19,
+   "below30": 0,
+   "reuse_pct": 92.4,
+   "compute_pct": 24.3
+  },
+  "38": {
+   "min": 52.34,
+   "mean": 78.56,
+   "below30": 0,
+   "reuse_pct": 92.1,
+   "compute_pct": 24.5
+  },
+  "40": {
+   "min": 53.18,
+   "mean": 78.88,
+   "below30": 0,
+   "reuse_pct": 91.9,
+   "compute_pct": 24.8
+  },
+  "42": {
+   "min": 53.18,
+   "mean": 79.05,
+   "below30": 0,
+   "reuse_pct": 91.7,
+   "compute_pct": 25.0
+  },
+  "45": {
+   "min": 53.18,
+   "mean": 79.2,
+   "below30": 0,
+   "reuse_pct": 91.2,
+   "compute_pct": 25.5
+  }
+ },
+ "250-381_K8": {
+  "26": {
+   "min": 37.61,
+   "mean": 69.26,
+   "below30": 0,
+   "reuse_pct": 95.0,
+   "compute_pct": 17.7
+  },
+  "28": {
+   "min": 40.99,
+   "mean": 69.88,
+   "below30": 0,
+   "reuse_pct": 94.5,
+   "compute_pct": 18.3
+  },
+  "30": {
+   "min": 43.19,
+   "mean": 70.57,
+   "below30": 0,
+   "reuse_pct": 93.9,
+   "compute_pct": 18.9
+  },
+  "32": {
+   "min": 45.14,
+   "mean": 71.31,
+   "below30": 0,
+   "reuse_pct": 93.5,
+   "compute_pct": 19.3
+  },
+  "34": {
+   "min": 48.32,
+   "mean": 71.87,
+   "below30": 0,
+   "reuse_pct": 93.1,
+   "compute_pct": 19.6
+  },
+  "36": {
+   "min": 50.69,
+   "mean": 72.42,
+   "below30": 0,
+   "reuse_pct": 92.8,
+   "compute_pct": 19.9
+  },
+  "38": {
+   "min": 52.34,
+   "mean": 72.72,
+   "below30": 0,
+   "reuse_pct": 92.7,
+   "compute_pct": 20.1
+  },
+  "40": {
+   "min": 52.97,
+   "mean": 73.02,
+   "below30": 0,
+   "reuse_pct": 92.4,
+   "compute_pct": 20.4
+  },
+  "42": {
+   "min": 52.97,
+   "mean": 73.15,
+   "below30": 0,
+   "reuse_pct": 92.2,
+   "compute_pct": 20.6
+  },
+  "45": {
+   "min": 52.97,
+   "mean": 73.28,
+   "below30": 0,
+   "reuse_pct": 91.7,
+   "compute_pct": 21.0
+  }
+ },
+ "250-381_K12": {
+  "26": {
+   "min": 37.28,
+   "mean": 62.17,
+   "below30": 0,
+   "reuse_pct": 92.6,
+   "compute_pct": 15.7
+  },
+  "28": {
+   "min": 40.9,
+   "mean": 62.99,
+   "below30": 0,
+   "reuse_pct": 91.9,
+   "compute_pct": 16.5
+  },
+  "30": {
+   "min": 43.34,
+   "mean": 63.69,
+   "below30": 0,
+   "reuse_pct": 91.4,
+   "compute_pct": 17.0
+  },
+  "32": {
+   "min": 46.18,
+   "mean": 64.51,
+   "below30": 0,
+   "reuse_pct": 90.9,
+   "compute_pct": 17.5
+  },
+  "34": {
+   "min": 48.45,
+   "mean": 65.15,
+   "below30": 0,
+   "reuse_pct": 90.5,
+   "compute_pct": 17.8
+  },
+  "36": {
+   "min": 50.69,
+   "mean": 65.64,
+   "below30": 0,
+   "reuse_pct": 90.2,
+   "compute_pct": 18.1
+  },
+  "38": {
+   "min": 52.34,
+   "mean": 66.0,
+   "below30": 0,
+   "reuse_pct": 90.0,
+   "compute_pct": 18.4
+  },
+  "40": {
+   "min": 52.87,
+   "mean": 66.38,
+   "below30": 0,
+   "reuse_pct": 89.7,
+   "compute_pct": 18.6
+  },
+  "42": {
+   "min": 52.87,
+   "mean": 66.56,
+   "below30": 0,
+   "reuse_pct": 89.5,
+   "compute_pct": 18.9
+  },
+  "45": {
+   "min": 52.87,
+   "mean": 66.72,
+   "below30": 0,
+   "reuse_pct": 89.0,
+   "compute_pct": 19.4
+  }
+ }
+}

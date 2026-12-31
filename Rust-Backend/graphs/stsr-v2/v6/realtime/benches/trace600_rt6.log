@@ -1,0 +1,114 @@
+STSR stream pipeline: window=24 frames=600 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+Vulkan RIFE device: AMD Radeon 780M Graphics family=0 storage16=true fp16=true
+TRACE main_recv win=0 t=0.973
+TRACE main_sent win=0 t=1.560 block=0.000
+TRACE writer_start win=0 t=1.560
+TRACE writer_done win=0 t=1.615
+TRACE main_recv win=16 t=1.817
+TRACE main_sent win=16 t=2.361 block=0.000
+TRACE writer_start win=16 t=2.361
+TRACE writer_done win=16 t=2.472
+TRACE main_recv win=40 t=2.476
+TRACE writer_start win=40 t=2.868
+TRACE main_sent win=40 t=2.868 block=0.000
+TRACE writer_done win=40 t=2.950
+TRACE main_recv win=64 t=3.323
+TRACE main_sent win=64 t=3.954 block=0.000
+TRACE writer_start win=64 t=3.954
+TRACE writer_done win=64 t=4.068
+TRACE main_recv win=88 t=4.106
+TRACE main_sent win=88 t=4.778 block=0.000
+TRACE main_recv win=112 t=4.778
+TRACE writer_start win=88 t=4.778
+TRACE writer_done win=88 t=4.912
+TRACE main_sent win=112 t=4.986 block=0.000
+TRACE main_recv win=136 t=4.987
+TRACE writer_start win=112 t=4.986
+TRACE writer_done win=112 t=5.040
+TRACE main_sent win=136 t=5.253 block=0.000
+TRACE writer_start win=136 t=5.253
+TRACE writer_done win=136 t=5.310
+TRACE main_recv win=160 t=5.375
+TRACE main_sent win=160 t=5.687 block=0.000
+TRACE writer_start win=160 t=5.687
+TRACE writer_done win=160 t=5.776
+TRACE main_recv win=184 t=5.795
+TRACE main_sent win=184 t=6.118 block=0.000
+TRACE writer_start win=184 t=6.118
+TRACE main_recv win=208 t=6.176
+TRACE writer_done win=184 t=6.225
+TRACE main_sent win=208 t=6.423 block=0.000
+TRACE writer_start win=208 t=6.423
+TRACE writer_done win=208 t=6.483
+TRACE main_recv win=232 t=6.557
+TRACE writer_start win=232 t=6.868
+TRACE main_sent win=232 t=6.868 block=0.000
+TRACE writer_done win=232 t=6.949
+TRACE main_recv win=256 t=7.005
+TRACE writer_start win=256 t=7.325
+TRACE main_sent win=256 t=7.325 block=0.000
+TRACE main_recv win=280 t=7.325
+TRACE writer_done win=256 t=7.448
+TRACE main_sent win=280 t=7.564 block=0.000
+TRACE writer_start win=280 t=7.564
+TRACE writer_done win=280 t=7.604
+TRACE main_recv win=304 t=7.745
+TRACE main_sent win=304 t=8.272 block=0.000
+TRACE writer_start win=304 t=8.272
+TRACE writer_done win=304 t=8.313
+TRACE main_recv win=328 t=8.376
+TRACE main_sent win=328 t=8.574 block=0.000
+TRACE writer_start win=328 t=8.574
+TRACE writer_done win=328 t=8.637
+TRACE main_recv win=352 t=8.781
+TRACE main_sent win=352 t=8.989 block=0.000
+TRACE writer_start win=352 t=8.989
+TRACE writer_done win=352 t=9.061
+TRACE main_recv win=376 t=9.179
+TRACE main_sent win=376 t=9.350 block=0.000
+TRACE writer_start win=376 t=9.350
+TRACE writer_done win=376 t=9.416
+TRACE main_recv win=400 t=9.531
+TRACE main_sent win=400 t=9.719 block=0.000
+TRACE writer_start win=400 t=9.719
+TRACE writer_done win=400 t=9.777
+TRACE main_recv win=424 t=9.923
+TRACE main_sent win=424 t=10.122 block=0.000
+TRACE writer_start win=424 t=10.122
+TRACE writer_done win=424 t=10.186
+TRACE main_recv win=448 t=10.359
+TRACE main_sent win=448 t=10.599 block=0.000
+TRACE writer_start win=448 t=10.599
+TRACE writer_done win=448 t=10.681
+TRACE main_recv win=472 t=10.760
+TRACE main_sent win=472 t=10.959 block=0.000
+TRACE writer_start win=472 t=10.959
+TRACE writer_done win=472 t=11.026
+TRACE main_recv win=496 t=11.159
+TRACE main_sent win=496 t=11.342 block=0.000
+TRACE writer_start win=496 t=11.342
+TRACE writer_done win=496 t=11.406
+TRACE main_recv win=520 t=11.561
+TRACE main_sent win=520 t=11.764 block=0.000
+TRACE writer_start win=520 t=11.764
+TRACE writer_done win=520 t=11.835
+TRACE main_recv win=544 t=11.957
+TRACE writer_start win=544 t=12.165
+TRACE main_sent win=544 t=12.165 block=0.000
+TRACE writer_done win=544 t=12.234
+TRACE main_recv win=568 t=12.583
+RIFE reuse: source=301 output=600 pairs=300 cut=2 anchor=3 full_reuse=142 rife_pairs=156 patches=169 work_ratio=0.0355 elapsed=12.785s fps=46.93
+RIFE combo shared reuse hints: output=600 orig=302 full=142 recompute=156 luma_remaps_skipped=142
+TRACE writer_start win=568 t=13.030
+TRACE main_sent win=568 t=13.030 block=0.000
+TRACE main_recv win=592 t=13.030
+TRACE writer_done win=568 t=13.127
+TRACE writer_start win=592 t=13.291
+TRACE main_sent win=592 t=13.291 block=0.000
+TRACE writer_done win=592 t=13.316
+STSR writer RIFE reuse-hint alias frames: 142
+STSR stream summary: frames=600 windows=26 window_frames=24 reuse_hit=94.059% compute_frames=166 warp_frames=0 anchors=31 rects=379 physical_work=6.605% e2e=13.561s fps=44.246 process=13.561s engine_init=0.000s decode=12.931s planner_total=1.683s planner_over_wall=0.12411 first_plan_latency=0.973s exposed_preprocess_fraction=0.07173 first_window=16 assemble=1.284s warp=0.000s write=0.394s
+STSR shader reuse: frames=166 rects=379 draw_calls=10624 raster_pixels=5751483008 render_secs=8.090

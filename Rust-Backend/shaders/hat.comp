@@ -1,0 +1,237 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// RealHatGAN 128x128, 6 heads of 30 channels padded to 32 for KHR 16x16.
+#define F float16_t
+#define A coopmat<F,gl_ScopeSubgroup,16,16,gl_MatrixUseA>
+#define B coopmat<F,gl_ScopeSubgroup,16,16,gl_MatrixUseB>
+#define D coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+#define H coopmat<F,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+#define ROW gl_CooperativeMatrixLayoutRowMajor
+layout(std430,binding=0) buffer Image {F f[];};
+layout(std430,binding=1) readonly buffer Weights {F w[];};
+layout(std430,binding=2) buffer Windows {F win[];};
+layout(std430,binding=3) buffer Params {float p[];};
+layout(std430,binding=4) readonly buffer InputFrame {float src[];};
+layout(std430,binding=5) writeonly buffer OutputFrame {float dst[];};
+layout(push_constant) uniform Plan {uint a,b,c,d,e,g,h,j;};
+const uint S=130*130*192;
+uint pixel(uint index){return (index/128+1)*130+index%128+1;}
+const uint K=64*256*192, V=K+64*576*192, O=V+64*576*192;
+
+#ifdef DENSE
+// Push constants: input slot, output slot, input/output widths, weight, bias, kernel, activation.
+layout(local_size_x=32) in;
+shared float block[512];
+float gelu(float x){
+    float z=abs(x)*.70710678118, t=1./(1.+.3275911*z);
+    float r=(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t;
+    return .5*x*(1.+sign(x)*(1.-r*exp(-z*z)));
+}
+void main(){
+    uint lanes=gl_WorkGroupID.z*32;
+    uint stride=(j==3?258:130);
+    uint start=(gl_WorkGroupID.y+1)*stride+gl_WorkGroupID.x*16+1;
+    D lo=D(0.),hi=D(0.);
+    for(uint k=0;k<h;k++){
+        uint px=h==1?start:start-stride-1+(k/3)*stride+k%3;
+        for(uint i=0;i<c;i+=16){
+            A x;
+            B wl,wr;
+            coopMatLoad(x,f,a*S+px*c+i,c,ROW);
+            uint off=e+(k*c+i)*d+lanes;
+            coopMatLoad(wl,w,off,d,ROW);
+            coopMatLoad(wr,w,off+16,d,ROW);
+            lo=coopMatMulAdd(x,wl,lo);
+            hi=coopMatMulAdd(x,wr,hi);
+        }
+    }
+    coopMatStore(lo,block,0,32,ROW);
+    coopMatStore(hi,block,16,32,ROW);
+    barrier();
+    uint l=gl_LocalInvocationIndex, channel=lanes+l;
+    float bias=p[g+channel];
+    for(uint n=0;n<16;n++){
+        float z=block[32*n+l]+bias;
+        if(j==1) z=gelu(z);
+        if(j==2) z=max(z,.01*z);
+        if(j==4) z=z/(1.+exp(-z));
+        if(j==5) z=(z+float(f[b*S+(start+n)*d+channel]))*(1./(1.+exp(-z))-.5);
+        if(j==3) {
+            if(channel<3){
+                uint idx=gl_WorkGroupID.y*256+gl_WorkGroupID.x*16+n;
+                dst[idx+65536*channel]=z+vec3(.4488,.4371,.404)[channel];
+            }
+        } else f[b*S+(start+n)*d+channel]=F(z);
+    }
+}
+#elif defined(NORM)
+layout(local_size_x=32) in;
+void main(){
+    uint offset=pixel(gl_WorkGroupID.x)*192;
+    uint l=gl_SubgroupInvocationID;
+    float sum=0.,v[6];
+    for(uint i=0;i<6;i++){
+        uint t=i*32+l;
+        v[i]=t<180?float(f[a*S+offset+t]):0.;
+        sum+=v[i];
+    }
+    float mean=subgroupAdd(sum)/180.;
+    float var=0.;
+    for(uint i=0;i<6;i++){
+        v[i]-=mean;
+        if(i*32+l<180) var+=v[i]*v[i];
+    }
+    float inv=inversesqrt(subgroupAdd(var)/180.+1.e-5);
+    for(uint i=0;i<6;i++){
+        uint t=i*32+l;
+        f[b*S+offset+t]=F(t<180?v[i]*inv*p[c+t]+p[d+t]:0.);
+    }
+}
+#elif defined(POOL)
+layout(local_size_x=256) in;
+shared float sums[8];
+void main(){
+    uint channel=gl_WorkGroupID.x;
+    float total=0.;
+    for(uint i=gl_LocalInvocationIndex;i<16384;i+=256)
+        total+=float(f[5*S+pixel(i)*192+channel]);
+    float sum=subgroupAdd(total);
+    if(gl_SubgroupInvocationID==0) sums[gl_SubgroupID]=sum;
+    barrier();
+    if(gl_LocalInvocationIndex==0){
+        float r=0.;
+        for(uint i=0;i<8;i++) r+=sums[i];
+        p[channel]=r/16384.;
+    }
+}
+#elif defined(GATE)
+layout(local_size_x=192) in;
+shared float mid[6];
+void main(){
+    uint t=gl_LocalInvocationIndex;
+    if(t<6){
+        float v=p[b+t];
+        for(uint i=0;i<180;i++) v+=p[a+t*180+i]*p[i];
+        mid[t]=max(v,0.);
+    }
+    barrier();
+    if(t<180){
+        float v=p[d+t];
+        for(uint i=0;i<6;i++) v+=p[c+t*6+i]*mid[i];
+        p[192+t]=.01/(1.+exp(-v));
+    }
+}
+#elif defined(POINT)
+layout(local_size_x=192) in;
+void main(){
+    uint i=gl_WorkGroupID.x, t=gl_LocalInvocationIndex;
+    uint off=pixel(i)*192+t;
+    if(a==0){
+        if(t<16) f[17*S+pixel(i)*16+t]=F(t<3?src[t*16384+i]-vec3(.4488,.4371,.404)[t]:0.);
+    } else if(a==1) {
+        f[c*S+off]=f[b*S+off];
+    } else if(a==2) {
+        float r=float(f[b*S+off])+float(f[c*S+off]);
+        if(e!=0) r+=p[192+t]*float(f[5*S+off]);
+        f[d*S+off]=F(r);
+    } else if(a==3) {
+        if(t>=64) return;
+        uint k=gl_WorkGroupID.y;
+        uint pos=(2*(i/128)+k/2+1)*258+2*(i%128)+k%2+1;
+        f[15*S+pos*64+t]=f[13*S+pixel(i)*256+t*4+k];
+    } else if(a==4) {
+        if(t>=16) return;
+        float v=t<3?clamp(src[t*16384+i],0.,1.):0.;
+        f[pixel(i)*16+t]=F(v);
+    } else if(a==5) {
+        if(t<64) f[c*S+pixel(i)*64+t]=f[b*S+pixel(i)*64+t];
+    } else if(a==6) {
+        const uint slot[4]=uint[4](1,5,7,3);
+        f[8*S+off]=f[slot[t/48]*S+pixel(i)*64+t%48];
+    } else if(a==7) {
+        if(t>=12) return;
+        uint plane=t/4, sub=t%4;
+        uint y=(i/128)*2+sub/2, x=(i%128)*2+sub%2;
+        dst[(plane*256+y)*256+x]=float(f[9*S+pixel(i)*32+t]);
+    }
+}
+#elif defined(PACK)
+layout(local_size_x=192) in;
+void main(){
+    uint t=gl_LocalInvocationIndex, i=gl_WorkGroupID.x, n=gl_WorkGroupID.y;
+    int dim=(a==576?24:16), radius=(dim-16)/2;
+    ivec2 base=ivec2(n%8,n/8)*16+int(b);
+    if(i<256){
+        ivec2 xy=(base+ivec2(i%16,i/16))%128;
+        uint off=(uint(xy.y+1)*130+uint(xy.x)+1);
+        if(c==1) f[6*S+off*192+t]=win[O+(n*256+i)*192+t];
+        else win[(n*256+i)*192+t]=f[10*S+off*576+t];
+    }
+    if(c==1) return;
+    ivec2 xy=base+ivec2(int(i)%dim,int(i)/dim)-radius;
+    if(b!=0) xy%=128;
+    bool ok=all(greaterThanEqual(xy,ivec2(0))) && all(lessThan(xy,ivec2(128)));
+    uint off=(uint(xy.y+1)*130+uint(xy.x)+1)*576;
+    uint idx=(n*a+i)*192+t;
+    win[K+idx]=ok?f[10*S+off+192+t]:F(0.);
+    win[V+idx]=ok?f[10*S+off+384+t]:F(0.);
+}
+#elif defined(ATTN)
+// One group holds just 16 query rows. Softmax never writes the full attention matrix to VRAM.
+layout(local_size_x=128) in;
+shared F score[16*576];
+void main(){
+    uint wave=gl_SubgroupID, lane=gl_SubgroupInvocationID;
+    uint q=gl_WorkGroupID.x*16, head=gl_WorkGroupID.y, n=gl_WorkGroupID.z;
+    uint q0=(n*256+q)*192+head*32, kv0=n*a*192+head*32;
+    A ql,qr;
+    coopMatLoad(ql,win,q0,192,ROW);
+    coopMatLoad(qr,win,q0+16,192,ROW);
+    for(uint i=wave*16;i<a;i+=64){
+        B kl,kr;
+        coopMatLoad(kl,win,K+kv0+i*192,192,gl_CooperativeMatrixLayoutColumnMajor);
+        coopMatLoad(kr,win,K+kv0+i*192+16,192,gl_CooperativeMatrixLayoutColumnMajor);
+        D r=coopMatMulAdd(ql,kl,D(0.));
+        r=coopMatMulAdd(qr,kr,r);
+        coopMatStore(H(r),score,i,a,ROW);
+    }
+    barrier();
+    uint row=wave*4+lane/8;
+    uint off=(head*256+q+row)*a+c;
+    float highest=-3.4e38;
+    for(uint i=lane%8;i<a;i+=8){
+        float z=float(score[row*a+i])*.18257418+float(w[off+i]);
+        if(b!=0 && ((n%8==7 && ((row^i)&8)!=0) || (n/8==7 && ((q^i)&128)!=0))) z-=100.;
+        highest=max(highest,z);
+        score[row*a+i]=F(z);
+    }
+    for(uint step=4;step>0;step/=2) highest=max(highest,subgroupShuffleXor(highest,step));
+    float sum=0.;
+    for(uint i=lane%8;i<a;i+=8){
+        float z=exp(float(score[row*a+i])-highest);
+        sum+=z;
+        score[row*a+i]=F(z);
+    }
+    for(uint step=4;step>0;step/=2) sum+=subgroupShuffleXor(sum,step);
+    for(uint i=lane%8;i<a;i+=8)
+        score[row*a+i]=F(float(score[row*a+i])/sum);
+    barrier();
+    if(wave<2){
+        D outv=D(0.);
+        for(uint i=0;i<a;i+=16){
+            A prob;
+            B value;
+            coopMatLoad(prob,score,i,a,ROW);
+            coopMatLoad(value,win,V+kv0+i*192+wave*16,192,ROW);
+            outv=coopMatMulAdd(prob,value,outv);
+        }
+        coopMatStore(H(outv),win,O+q0+wave*16,192,ROW);
+    }
+}
+#endif

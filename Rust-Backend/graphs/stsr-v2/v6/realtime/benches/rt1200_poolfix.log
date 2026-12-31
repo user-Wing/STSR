@@ -1,0 +1,62 @@
+STSR stream pipeline: window=24 frames=1200 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+Vulkan RIFE device: AMD Radeon 780M Graphics family=0 storage16=true fp16=true
+LIVE enqueue frame=0 frames=16 queued=16 t=1.704115
+LIVE enqueue frame=16 frames=24 queued=40 t=2.451087
+LIVE enqueue frame=40 frames=24 queued=64 t=2.924049
+LIVE enqueue frame=64 frames=24 queued=88 t=4.112202
+LIVE enqueue frame=88 frames=24 queued=112 t=4.947844
+LIVE enqueue frame=112 frames=24 queued=96 t=5.136857
+LIVE enqueue frame=136 frames=24 queued=120 t=5.363875
+LIVE enqueue frame=160 frames=24 queued=120 t=5.680147
+LIVE enqueue frame=184 frames=24 queued=120 t=6.127743
+LIVE enqueue frame=208 frames=24 queued=144 t=6.428378
+LIVE enqueue frame=232 frames=24 queued=144 t=6.892536
+LIVE enqueue frame=256 frames=24 queued=144 t=7.318977
+LIVE enqueue frame=280 frames=24 queued=144 t=7.574815
+LIVE enqueue frame=304 frames=24 queued=144 t=8.253064
+LIVE enqueue frame=328 frames=24 queued=144 t=8.574855
+LIVE enqueue frame=352 frames=24 queued=144 t=9.074621
+LIVE enqueue frame=376 frames=24 queued=144 t=9.574586
+LIVE enqueue frame=400 frames=24 queued=144 t=10.074871
+LIVE enqueue frame=424 frames=24 queued=144 t=10.574680
+LIVE enqueue frame=448 frames=24 queued=144 t=11.074680
+LIVE enqueue frame=472 frames=24 queued=144 t=11.576727
+LIVE enqueue frame=496 frames=24 queued=144 t=12.074443
+LIVE enqueue frame=520 frames=24 queued=144 t=12.574829
+LIVE enqueue frame=544 frames=24 queued=144 t=13.074824
+LIVE enqueue frame=568 frames=24 queued=144 t=13.574601
+LIVE enqueue frame=592 frames=24 queued=144 t=14.074623
+LIVE enqueue frame=616 frames=24 queued=120 t=15.458402
+LIVE enqueue frame=640 frames=24 queued=96 t=16.187037
+LIVE enqueue frame=664 frames=24 queued=120 t=16.373560
+LIVE enqueue frame=688 frames=24 queued=144 t=16.568963
+LIVE enqueue frame=712 frames=24 queued=144 t=16.746648
+LIVE enqueue frame=736 frames=24 queued=144 t=17.232672
+LIVE enqueue frame=760 frames=24 queued=120 t=18.271456
+LIVE enqueue frame=784 frames=24 queued=96 t=19.256040
+LIVE enqueue frame=808 frames=24 queued=72 t=20.170102
+LIVE enqueue frame=832 frames=24 queued=72 t=20.607261
+LIVE enqueue frame=856 frames=24 queued=96 t=20.799541
+LIVE enqueue frame=880 frames=24 queued=120 t=20.983073
+LIVE enqueue frame=904 frames=24 queued=96 t=21.816246
+LIVE enqueue frame=928 frames=24 queued=120 t=22.002272
+LIVE enqueue frame=952 frames=24 queued=120 t=22.185130
+LIVE enqueue frame=976 frames=24 queued=144 t=22.389014
+LIVE enqueue frame=1000 frames=24 queued=144 t=22.577441
+LIVE enqueue frame=1024 frames=24 queued=144 t=23.074865
+LIVE enqueue frame=1048 frames=24 queued=144 t=23.574453
+LIVE enqueue frame=1072 frames=24 queued=144 t=24.074870
+RIFE reuse: source=601 output=1200 pairs=600 cut=5 anchor=6 full_reuse=386 rife_pairs=209 patches=230 work_ratio=0.0389 elapsed=24.281s fps=49.42
+LIVE enqueue frame=1096 frames=24 queued=144 t=24.574452
+RIFE combo shared reuse hints: output=1200 orig=605 full=386 recompute=209 luma_remaps_skipped=386
+LIVE enqueue frame=1120 frames=24 queued=144 t=25.074849
+LIVE enqueue frame=1144 frames=24 queued=144 t=25.574784
+LIVE enqueue frame=1168 frames=24 queued=144 t=26.074692
+LIVE enqueue frame=1192 frames=8 queued=128 t=26.574484
+STSR writer RIFE reuse-hint alias frames: 386
+STSR stream summary: frames=1200 windows=51 window_frames=24 reuse_hit=93.844% compute_frames=308 warp_frames=0 anchors=62 rects=793 physical_work=6.915% e2e=30.308s fps=39.593 process=30.308s engine_init=0.000s decode=24.577s planner_total=4.369s planner_over_wall=0.14414 first_plan_latency=1.091s exposed_preprocess_fraction=0.03599 first_window=16 assemble=2.666s warp=0.000s write=1.022s
+STSR shader reuse: frames=308 rects=793 draw_calls=20416 raster_pixels=12119975386 render_secs=16.332

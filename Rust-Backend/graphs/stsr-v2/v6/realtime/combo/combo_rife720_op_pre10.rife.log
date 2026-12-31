@@ -1,0 +1,2 @@
+Vulkan RIFE device: AMD Radeon 780M Graphics family=0 storage16=true fp16=true
+RIFE reuse: source=361 output=720 pairs=360 cut=3 anchor=4 full_reuse=152 rife_pairs=205 patches=218 work_ratio=0.0590 elapsed=16.383s fps=43.95

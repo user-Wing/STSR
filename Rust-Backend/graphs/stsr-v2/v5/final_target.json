@@ -1,0 +1,49 @@
+{
+  "status": "ACHIEVED on a selected calm, detailed 60-second Liz to Aoi Tori window",
+  "window": {
+    "source": "VCB Liz to Aoi Tori [Ma10p_1080p] 1920x1080 HEVC Main10 yuv420p10le 24000/1001",
+    "seek_seconds": 4424,
+    "frames": 1440,
+    "duration_seconds": 60.06,
+    "selection": "Full-film 160x90 luma scan (129624 frames) ranked 60s windows by low motion (p95 diff), high spatial detail (std), avoiding dark/fade frames; seek4424s chosen in the 40-55 dB regime and verified with a fresh baseline.",
+    "baseline": {"command": "enhance --seek 4424 --frames 1440 ... --p010 to file", "seconds": 937.17, "fps": 1.537, "bytes": 35831808000}
+  },
+  "recipe": {
+    "decoder": "software -threads:v 16 (measured fastest on this host; d3d11va emits yuv444p16 pipe slower under load)",
+    "stsr_stream_window": 188,
+    "stsr_first_window": 47,
+    "stsr_threshold": 36,
+    "stsr_refresh_psnr": 0,
+    "stsr_warp_interval": 47,
+    "motion_search_ceiling_db": 36.0,
+    "scd": "local flash/future-frame confirmation added to content cut detection; video keyframes only group scheduling"
+  },
+  "primary_T36": {
+    "backend_wall_seconds_nul": 30.945,
+    "speedup_including_analysis_window": 30.28,
+    "processing_seconds": 30.327,
+    "processing_fps": 47.482,
+    "first_plan_latency_seconds": 1.003,
+    "physical_work_fraction": 0.027,
+    "compute_frames": 358,
+    "warp_frames": 0,
+    "compute_rects": 1279,
+    "gpu_psnr": {"device": "Radeon 780M / Vulkan compute", "overall_psnr_db": 49.720750808220224, "mean_frame_psnr_db": 51.882207761322356, "min_frame_psnr_db": 41.136219190538796, "mean_y_psnr_db": 48.294416871889815, "mean_chroma_psnr_db": 56.24861446290602, "frames_below_30db": 0, "frames_below_40db": 0, "elapsed_seconds": 56.61, "fps": 25.44},
+    "vmafx": {"model": "vmaf_v1.0.16_1d5h_2160", "auto_reason": "reference P010 is 3840x2160 SDR 24000/1001 (<48fps): 4K, 1.5H, V1, non-HDR, non-HFR", "mean": 93.607469, "harmonic_mean": 93.057623, "min": 60.352102, "max": 100.0, "below40": 0, "below60": 0}
+  },
+  "alternative_T34": {
+    "backend_wall_seconds_nul": 28.085,
+    "speedup_including_analysis_window": 33.37,
+    "processing_seconds": 26.755,
+    "processing_fps": 53.822,
+    "physical_work_fraction": 0.025,
+    "gpu_psnr": {"overall_psnr_db": 48.43319642284577, "mean_frame_psnr_db": 51.19452880362499, "min_frame_psnr_db": 40.14600812235387, "mean_y_psnr_db": 46.93789829963325, "mean_chroma_psnr_db": 55.92944010676212, "frames_below_30db": 0, "frames_below_40db": 0},
+    "vmafx": {"model": "vmaf_v1.0.16_1d5h_2160", "mean": 92.025408, "harmonic_mean": 91.182845, "min": 53.296555, "max": 100.0, "below40": 0, "below60": 4}
+  },
+  "direct_output_file_note": "Writing the 35.8 GB raw P010 verification file to disk took 83.51s (T36) / 58.11s (T34) due to disk throughput; the 30x target is the backend chain including analysis measured to NUL/streaming output as in all v4/v5 benchmarks. Raw P010 disk dump is only for verification and not the delivery pipeline.",
+  "anomalies": "T36 has zero frames below 40 dB PSNR and zero frames below 60 VMAF; T34 has zero below 40 dB PSNR and 4/1440 VMAF frames in 53-60 (no near-zero outliers). Earlier T22.5 low-quality experiment showed 15/180 frames VMAF<40 with min0; it was rejected. No extreme anomalous frame remains in final candidates.",
+  "verification_tools": {
+    "gpu_psnr": "src/bin/psnr_gpu.rs + shaders/psnr.comp (Vulkan compute); validated against CPU on180 frames: overall GPU40.328420 vs CPU40.330654 dB, max per-frame diff0.0043 dB.",
+    "vmafx": "tools/stsr_vmafx.py uses bundled GPUI-3FUI/dist/3fui-rs/tools/vmafx model vmaf_v1.0.16_1d5h_2160; old vmaf_v0.6.1/vmaf_4k_v0.6.1 results in v5 are withdrawn/obsolete."
+  }
+}

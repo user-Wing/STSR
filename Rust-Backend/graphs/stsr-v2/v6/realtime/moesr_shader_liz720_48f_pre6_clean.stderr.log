@@ -1,0 +1,7 @@
+STSR stream pipeline: window=24 frames=720 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+STSR writer identity-reuse frames: 552
+STSR stream summary: frames=720 windows=31 window_frames=24 reuse_hit=98.526% compute_frames=132 warp_frames=0 anchors=6 rects=438 physical_work=2.053% e2e=18.113s fps=39.751 process=18.113s engine_init=0.000s decode=2.139s planner_total=2.822s planner_over_wall=0.15580 first_plan_latency=0.357s exposed_preprocess_fraction=0.01972 first_window=16 assemble=0.578s warp=0.000s write=0.465s
+STSR shader reuse: frames=132 rects=438 draw_calls=13329 raster_pixels=2113179828 render_secs=5.037

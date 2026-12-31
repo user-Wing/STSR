@@ -1,0 +1,195 @@
+{
+  "version": 5,
+  "input": "\\\\?\\C:\\Private\\ffmpeg-native\\deps-full\\AV2\\SVT-AV2-Media\\Original-MKV\\1080p-2D.mkv",
+  "input_sha256": "2b3b806a4e058c336b031249fba39dc07713fe35348140466a0ea0a646e73742",
+  "model_sha256": "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d",
+  "width": 1920,
+  "height": 1080,
+  "frames": 383,
+  "block": 64,
+  "nx": 30,
+  "ny": 17,
+  "threshold": 1.0,
+  "max_delta": 4.0,
+  "cuts": [
+    0,
+    31,
+    124,
+    250,
+    383
+  ],
+  "keyframes": [
+    0,
+    16,
+    31,
+    57,
+    81,
+    103,
+    124,
+    150,
+    174,
+    197,
+    221,
+    236,
+    250,
+    276,
+    300,
+    324,
+    347,
+    372
+  ],
+  "total_blocks": 195330,
+  "canonical_blocks": 41637,
+  "reused_blocks": 153693,
+  "canonical_frames": 203,
+  "whole_frames_reused": 180,
+  "compute_rects": 4488,
+  "physical_patch_pixels": 261287296,
+  "full_frame_pixels": 794188800,
+  "groups": [
+    {
+      "start": 0,
+      "end": 16,
+      "frames": 16,
+      "anchors": 11,
+      "reused_blocks": 5856,
+      "canonical_blocks": 2304
+    },
+    {
+      "start": 16,
+      "end": 31,
+      "frames": 15,
+      "anchors": 5,
+      "reused_blocks": 6800,
+      "canonical_blocks": 850
+    },
+    {
+      "start": 31,
+      "end": 57,
+      "frames": 26,
+      "anchors": 26,
+      "reused_blocks": 5635,
+      "canonical_blocks": 7625
+    },
+    {
+      "start": 57,
+      "end": 81,
+      "frames": 24,
+      "anchors": 24,
+      "reused_blocks": 5249,
+      "canonical_blocks": 6991
+    },
+    {
+      "start": 81,
+      "end": 103,
+      "frames": 22,
+      "anchors": 22,
+      "reused_blocks": 4959,
+      "canonical_blocks": 6261
+    },
+    {
+      "start": 103,
+      "end": 124,
+      "frames": 21,
+      "anchors": 21,
+      "reused_blocks": 5119,
+      "canonical_blocks": 5591
+    },
+    {
+      "start": 124,
+      "end": 150,
+      "frames": 26,
+      "anchors": 12,
+      "reused_blocks": 11105,
+      "canonical_blocks": 2155
+    },
+    {
+      "start": 150,
+      "end": 174,
+      "frames": 24,
+      "anchors": 4,
+      "reused_blocks": 11715,
+      "canonical_blocks": 525
+    },
+    {
+      "start": 174,
+      "end": 197,
+      "frames": 23,
+      "anchors": 3,
+      "reused_blocks": 11205,
+      "canonical_blocks": 525
+    },
+    {
+      "start": 197,
+      "end": 221,
+      "frames": 24,
+      "anchors": 20,
+      "reused_blocks": 10747,
+      "canonical_blocks": 1493
+    },
+    {
+      "start": 221,
+      "end": 236,
+      "frames": 15,
+      "anchors": 13,
+      "reused_blocks": 6248,
+      "canonical_blocks": 1402
+    },
+    {
+      "start": 236,
+      "end": 250,
+      "frames": 14,
+      "anchors": 6,
+      "reused_blocks": 6356,
+      "canonical_blocks": 784
+    },
+    {
+      "start": 250,
+      "end": 276,
+      "frames": 26,
+      "anchors": 19,
+      "reused_blocks": 11058,
+      "canonical_blocks": 2202
+    },
+    {
+      "start": 276,
+      "end": 300,
+      "frames": 24,
+      "anchors": 3,
+      "reused_blocks": 11726,
+      "canonical_blocks": 514
+    },
+    {
+      "start": 300,
+      "end": 324,
+      "frames": 24,
+      "anchors": 3,
+      "reused_blocks": 11726,
+      "canonical_blocks": 514
+    },
+    {
+      "start": 324,
+      "end": 347,
+      "frames": 23,
+      "anchors": 2,
+      "reused_blocks": 11218,
+      "canonical_blocks": 512
+    },
+    {
+      "start": 347,
+      "end": 372,
+      "frames": 25,
+      "anchors": 6,
+      "reused_blocks": 11885,
+      "canonical_blocks": 865
+    },
+    {
+      "start": 372,
+      "end": 383,
+      "frames": 11,
+      "anchors": 3,
+      "reused_blocks": 5086,
+      "canonical_blocks": 524
+    }
+  ]
+}

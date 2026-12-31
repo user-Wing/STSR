@@ -1,0 +1,253 @@
+STSR stream pipeline: window=24 frames=2880 decoder=software shared planner+GPU
+Vulkan device: AMD Radeon 780M Graphics
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+D3D11 C:\PortableSoft\VS-GUI-Full\shaders\moesr-50k.hlsl.vsrhlsl passes=54 surfaces=20 storage=FP16 scale=2x
+Vulkan RIFE device: AMD Radeon 780M Graphics family=0 storage16=true fp16=true
+DYN_THRESHOLD win=0 q=0 target=288 cap=480 ewma=1.000 heavy=false threshold=28.00
+LIVE enqueue frame=0 frames=16 queued=16 t=1.745358
+DYN_THRESHOLD win=16 q=16 target=288 cap=480 ewma=1.078 heavy=false threshold=28.00
+LIVE enqueue frame=16 frames=24 queued=40 t=2.547470
+DYN_THRESHOLD win=40 q=40 target=288 cap=480 ewma=1.695 heavy=false threshold=28.00
+LIVE enqueue frame=40 frames=24 queued=64 t=3.148622
+DYN_THRESHOLD win=64 q=64 target=288 cap=480 ewma=1.275 heavy=false threshold=28.00
+LIVE enqueue frame=64 frames=24 queued=88 t=4.044675
+DYN_THRESHOLD win=88 q=88 target=288 cap=480 ewma=1.377 heavy=false threshold=28.00
+DYN_THRESHOLD win=112 q=88 target=288 cap=480 ewma=1.126 heavy=false threshold=28.00
+LIVE enqueue frame=88 frames=24 queued=112 t=5.049081
+DYN_THRESHOLD win=136 q=112 target=288 cap=480 ewma=0.594 heavy=false threshold=28.00
+LIVE enqueue frame=112 frames=24 queued=136 t=5.230154
+LIVE enqueue frame=136 frames=24 queued=160 t=5.468940
+DYN_THRESHOLD win=160 q=160 target=288 cap=480 ewma=0.453 heavy=false threshold=28.00
+LIVE enqueue frame=160 frames=24 queued=184 t=5.952664
+DYN_THRESHOLD win=184 q=184 target=288 cap=480 ewma=0.383 heavy=false threshold=28.00
+LIVE enqueue frame=184 frames=24 queued=208 t=6.502243
+DYN_THRESHOLD win=208 q=208 target=288 cap=480 ewma=0.535 heavy=false threshold=28.00
+LIVE enqueue frame=208 frames=24 queued=232 t=6.769177
+DYN_THRESHOLD win=232 q=232 target=288 cap=480 ewma=0.393 heavy=false threshold=38.00
+LIVE enqueue frame=232 frames=24 queued=256 t=7.460813
+DYN_THRESHOLD win=256 q=256 target=288 cap=480 ewma=0.936 heavy=false threshold=38.00
+DYN_THRESHOLD win=280 q=256 target=288 cap=480 ewma=1.228 heavy=false threshold=38.00
+LIVE enqueue frame=256 frames=24 queued=280 t=8.061953
+DYN_THRESHOLD win=304 q=280 target=288 cap=480 ewma=0.645 heavy=false threshold=38.00
+LIVE enqueue frame=280 frames=24 queued=304 t=8.293576
+LIVE enqueue frame=304 frames=24 queued=288 t=8.787608
+DYN_THRESHOLD win=328 q=288 target=288 cap=480 ewma=0.416 heavy=false threshold=50.00
+DYN_THRESHOLD win=352 q=240 target=288 cap=480 ewma=4.000 heavy=true threshold=38.00
+LIVE enqueue frame=328 frames=24 queued=240 t=10.032327
+DYN_THRESHOLD win=376 q=240 target=288 cap=480 ewma=2.115 heavy=true threshold=38.00
+LIVE enqueue frame=352 frames=24 queued=264 t=10.237711
+LIVE enqueue frame=376 frames=24 queued=288 t=10.405565
+DYN_THRESHOLD win=400 q=264 target=288 cap=480 ewma=1.089 heavy=false threshold=38.00
+LIVE enqueue frame=400 frames=24 queued=288 t=10.733685
+DYN_THRESHOLD win=424 q=264 target=288 cap=480 ewma=0.607 heavy=false threshold=38.00
+LIVE enqueue frame=424 frames=24 queued=288 t=11.217978
+DYN_THRESHOLD win=448 q=264 target=288 cap=480 ewma=0.366 heavy=false threshold=38.00
+LIVE enqueue frame=448 frames=24 queued=288 t=11.811345
+DYN_THRESHOLD win=472 q=288 target=288 cap=480 ewma=0.537 heavy=false threshold=50.00
+DYN_THRESHOLD win=496 q=240 target=288 cap=480 ewma=5.498 heavy=true threshold=38.00
+DYN_THRESHOLD win=520 q=216 target=288 cap=480 ewma=2.811 heavy=true threshold=38.00
+LIVE enqueue frame=472 frames=24 queued=216 t=13.453834
+LIVE enqueue frame=496 frames=24 queued=240 t=13.628149
+DYN_THRESHOLD win=544 q=240 target=288 cap=480 ewma=1.499 heavy=false threshold=38.00
+LIVE enqueue frame=520 frames=24 queued=264 t=13.807793
+LIVE enqueue frame=544 frames=24 queued=264 t=14.073723
+DYN_THRESHOLD win=568 q=264 target=288 cap=480 ewma=0.781 heavy=false threshold=38.00
+LIVE enqueue frame=568 frames=24 queued=240 t=14.935166
+DYN_THRESHOLD win=592 q=240 target=288 cap=480 ewma=1.161 heavy=false threshold=38.00
+LIVE enqueue frame=592 frames=24 queued=240 t=15.898511
+DYN_THRESHOLD win=616 q=192 target=288 cap=480 ewma=1.039 heavy=false threshold=28.00
+LIVE enqueue frame=616 frames=24 queued=192 t=17.266861
+DYN_THRESHOLD win=640 q=168 target=288 cap=480 ewma=2.249 heavy=true threshold=28.00
+LIVE enqueue frame=640 frames=24 queued=168 t=18.100312
+DYN_THRESHOLD win=664 q=168 target=288 cap=480 ewma=1.353 heavy=false threshold=28.00
+LIVE enqueue frame=664 frames=24 queued=168 t=18.466909
+DYN_THRESHOLD win=688 q=168 target=288 cap=480 ewma=0.708 heavy=false threshold=28.00
+LIVE enqueue frame=688 frames=24 queued=168 t=18.938207
+DYN_THRESHOLD win=712 q=168 target=288 cap=480 ewma=0.385 heavy=false threshold=28.00
+LIVE enqueue frame=712 frames=24 queued=192 t=19.377107
+DYN_THRESHOLD win=736 q=168 target=288 cap=480 ewma=0.224 heavy=false threshold=28.00
+LIVE enqueue frame=736 frames=24 queued=168 t=20.200050
+DYN_THRESHOLD win=760 q=120 target=288 cap=480 ewma=0.539 heavy=false threshold=28.00
+LIVE enqueue frame=760 frames=24 queued=144 t=21.357331
+DYN_THRESHOLD win=784 q=96 target=288 cap=480 ewma=1.082 heavy=false threshold=28.00
+LIVE enqueue frame=784 frames=24 queued=96 t=22.451310
+DYN_THRESHOLD win=808 q=72 target=288 cap=480 ewma=1.437 heavy=false threshold=28.00
+LIVE enqueue frame=808 frames=24 queued=72 t=23.530385
+DYN_THRESHOLD win=832 q=72 target=288 cap=480 ewma=1.625 heavy=false threshold=28.00
+LIVE enqueue frame=832 frames=24 queued=72 t=24.173738
+DYN_THRESHOLD win=856 q=72 target=288 cap=480 ewma=0.969 heavy=false threshold=28.00
+LIVE enqueue frame=856 frames=24 queued=72 t=24.644023
+DYN_THRESHOLD win=880 q=72 target=288 cap=480 ewma=0.516 heavy=false threshold=28.00
+LIVE enqueue frame=880 frames=24 queued=72 t=25.130656
+DYN_THRESHOLD win=904 q=48 target=288 cap=480 ewma=0.289 heavy=false threshold=28.00
+DYN_THRESHOLD win=928 q=48 target=288 cap=480 ewma=0.238 heavy=false threshold=28.00
+DYN_THRESHOLD win=952 q=48 target=288 cap=480 ewma=0.150 heavy=false threshold=28.00
+LIVE enqueue frame=904 frames=24 queued=48 t=26.117859
+DYN_THRESHOLD win=976 q=48 target=288 cap=480 ewma=0.106 heavy=false threshold=28.00
+LIVE enqueue frame=928 frames=24 queued=72 t=26.310347
+DYN_THRESHOLD win=1000 q=48 target=288 cap=480 ewma=0.084 heavy=false threshold=28.00
+LIVE enqueue frame=952 frames=24 queued=72 t=26.510583
+DYN_THRESHOLD win=1024 q=72 target=288 cap=480 ewma=0.073 heavy=false threshold=28.00
+LIVE enqueue frame=976 frames=24 queued=96 t=26.688106
+LIVE enqueue frame=1000 frames=24 queued=120 t=26.873659
+DYN_THRESHOLD win=1048 q=96 target=288 cap=480 ewma=0.068 heavy=false threshold=28.00
+LIVE enqueue frame=1024 frames=24 queued=120 t=27.059247
+DYN_THRESHOLD win=1072 q=120 target=288 cap=480 ewma=0.065 heavy=false threshold=28.00
+LIVE enqueue frame=1048 frames=24 queued=144 t=27.251197
+DYN_THRESHOLD win=1096 q=144 target=288 cap=480 ewma=0.064 heavy=false threshold=28.00
+LIVE enqueue frame=1072 frames=24 queued=144 t=27.472035
+DYN_THRESHOLD win=1120 q=144 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1096 frames=24 queued=168 t=27.675776
+DYN_THRESHOLD win=1144 q=168 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1120 frames=24 queued=192 t=27.898492
+LIVE enqueue frame=1144 frames=24 queued=192 t=28.164098
+DYN_THRESHOLD win=1168 q=192 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1168 frames=24 queued=192 t=28.836119
+DYN_THRESHOLD win=1192 q=168 target=288 cap=480 ewma=0.125 heavy=false threshold=28.00
+LIVE enqueue frame=1192 frames=24 queued=168 t=29.637293
+DYN_THRESHOLD win=1216 q=144 target=288 cap=480 ewma=0.094 heavy=false threshold=28.00
+LIVE enqueue frame=1216 frames=24 queued=168 t=30.352525
+DYN_THRESHOLD win=1240 q=144 target=288 cap=480 ewma=0.078 heavy=false threshold=28.00
+LIVE enqueue frame=1240 frames=24 queued=144 t=31.120251
+DYN_THRESHOLD win=1264 q=120 target=288 cap=480 ewma=0.070 heavy=false threshold=28.00
+LIVE enqueue frame=1264 frames=24 queued=144 t=31.915832
+DYN_THRESHOLD win=1288 q=120 target=288 cap=480 ewma=0.066 heavy=false threshold=28.00
+LIVE enqueue frame=1288 frames=24 queued=120 t=32.642668
+DYN_THRESHOLD win=1312 q=96 target=288 cap=480 ewma=0.064 heavy=false threshold=28.00
+LIVE enqueue frame=1312 frames=24 queued=96 t=33.461655
+DYN_THRESHOLD win=1336 q=72 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1336 frames=24 queued=96 t=34.227628
+DYN_THRESHOLD win=1360 q=72 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1360 frames=24 queued=72 t=35.058728
+DYN_THRESHOLD win=1384 q=48 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1384 frames=24 queued=72 t=35.771190
+DYN_THRESHOLD win=1408 q=48 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1408 frames=24 queued=48 t=36.556974
+DYN_THRESHOLD win=1432 q=24 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1432 frames=24 queued=48 t=37.275501
+DYN_THRESHOLD win=1456 q=24 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=1456 frames=24 queued=24 t=38.037211
+DYN_THRESHOLD win=1480 q=0 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+DYN_THRESHOLD win=1504 q=0 target=288 cap=480 ewma=0.125 heavy=false threshold=28.00
+LIVE enqueue frame=1480 frames=24 queued=24 t=39.227658
+LIVE enqueue frame=1504 frames=24 queued=24 t=39.396993
+DYN_THRESHOLD win=1528 q=0 target=288 cap=480 ewma=0.094 heavy=false threshold=28.00
+LIVE enqueue frame=1528 frames=24 queued=24 t=39.916829
+DYN_THRESHOLD win=1552 q=0 target=288 cap=480 ewma=0.328 heavy=false threshold=28.00
+LIVE enqueue frame=1552 frames=24 queued=24 t=41.069997
+DYN_THRESHOLD win=1576 q=0 target=288 cap=480 ewma=0.758 heavy=false threshold=28.00
+LIVE enqueue frame=1576 frames=24 queued=24 t=41.871923
+DYN_THRESHOLD win=1600 q=0 target=288 cap=480 ewma=0.473 heavy=false threshold=28.00
+LIVE enqueue frame=1600 frames=24 queued=0 t=42.267576
+DYN_THRESHOLD win=1624 q=0 target=288 cap=480 ewma=0.268 heavy=false threshold=28.00
+LIVE enqueue frame=1624 frames=24 queued=24 t=43.135806
+DYN_THRESHOLD win=1648 q=0 target=288 cap=480 ewma=0.457 heavy=false threshold=28.00
+LIVE enqueue frame=1648 frames=24 queued=24 t=43.974643
+DYN_THRESHOLD win=1672 q=0 target=288 cap=480 ewma=0.416 heavy=false threshold=28.00
+LIVE enqueue frame=1672 frames=24 queued=24 t=44.985624
+DYN_THRESHOLD win=1696 q=0 target=288 cap=480 ewma=0.823 heavy=false threshold=28.00
+LIVE enqueue frame=1696 frames=24 queued=24 t=45.330023
+DYN_THRESHOLD win=1720 q=0 target=288 cap=480 ewma=0.443 heavy=false threshold=28.00
+LIVE enqueue frame=1720 frames=24 queued=0 t=45.803212
+DYN_THRESHOLD win=1744 q=0 target=288 cap=480 ewma=0.253 heavy=false threshold=28.00
+LIVE enqueue frame=1744 frames=24 queued=24 t=46.495530
+DYN_THRESHOLD win=1768 q=0 target=288 cap=480 ewma=0.283 heavy=false threshold=28.00
+LIVE enqueue frame=1768 frames=24 queued=24 t=47.146700
+DYN_THRESHOLD win=1792 q=0 target=288 cap=480 ewma=0.318 heavy=false threshold=28.00
+LIVE enqueue frame=1792 frames=24 queued=0 t=47.666928
+DYN_THRESHOLD win=1816 q=0 target=288 cap=480 ewma=0.190 heavy=false threshold=28.00
+LIVE enqueue frame=1816 frames=24 queued=24 t=48.145902
+DYN_THRESHOLD win=1840 q=0 target=288 cap=480 ewma=0.126 heavy=false threshold=28.00
+LIVE enqueue frame=1840 frames=24 queued=24 t=48.821311
+DYN_THRESHOLD win=1864 q=0 target=288 cap=480 ewma=0.157 heavy=false threshold=28.00
+LIVE enqueue frame=1864 frames=24 queued=24 t=50.038179
+DYN_THRESHOLD win=1888 q=0 target=288 cap=480 ewma=1.214 heavy=false threshold=28.00
+DYN_THRESHOLD win=1912 q=0 target=288 cap=480 ewma=0.930 heavy=false threshold=28.00
+LIVE enqueue frame=1888 frames=24 queued=24 t=50.588327
+LIVE enqueue frame=1912 frames=24 queued=24 t=50.762264
+DYN_THRESHOLD win=1936 q=0 target=288 cap=480 ewma=0.496 heavy=false threshold=28.00
+DYN_THRESHOLD win=1960 q=0 target=288 cap=480 ewma=0.467 heavy=false threshold=28.00
+LIVE enqueue frame=1936 frames=24 queued=24 t=51.073336
+DYN_THRESHOLD win=1984 q=0 target=288 cap=480 ewma=0.296 heavy=false threshold=28.00
+LIVE enqueue frame=1960 frames=24 queued=24 t=51.315639
+DYN_THRESHOLD win=2008 q=0 target=288 cap=480 ewma=0.179 heavy=false threshold=28.00
+LIVE enqueue frame=1984 frames=24 queued=24 t=51.525931
+DYN_THRESHOLD win=2032 q=0 target=288 cap=480 ewma=0.121 heavy=false threshold=28.00
+LIVE enqueue frame=2008 frames=24 queued=24 t=51.750096
+DYN_THRESHOLD win=2056 q=0 target=288 cap=480 ewma=0.092 heavy=false threshold=28.00
+LIVE enqueue frame=2032 frames=24 queued=24 t=51.957903
+LIVE enqueue frame=2056 frames=24 queued=24 t=52.176366
+DYN_THRESHOLD win=2080 q=0 target=288 cap=480 ewma=0.077 heavy=false threshold=28.00
+DYN_THRESHOLD win=2104 q=0 target=288 cap=480 ewma=0.289 heavy=false threshold=28.00
+LIVE enqueue frame=2080 frames=24 queued=24 t=52.538859
+DYN_THRESHOLD win=2128 q=0 target=288 cap=480 ewma=0.176 heavy=false threshold=28.00
+LIVE enqueue frame=2104 frames=24 queued=24 t=52.721639
+DYN_THRESHOLD win=2152 q=0 target=288 cap=480 ewma=0.119 heavy=false threshold=28.00
+LIVE enqueue frame=2128 frames=24 queued=24 t=52.982058
+LIVE enqueue frame=2152 frames=24 queued=24 t=53.172265
+DYN_THRESHOLD win=2176 q=0 target=288 cap=480 ewma=0.091 heavy=false threshold=28.00
+LIVE enqueue frame=2176 frames=24 queued=24 t=53.710955
+DYN_THRESHOLD win=2200 q=0 target=288 cap=480 ewma=0.347 heavy=false threshold=28.00
+LIVE enqueue frame=2200 frames=24 queued=24 t=55.013537
+DYN_THRESHOLD win=2224 q=0 target=288 cap=480 ewma=0.997 heavy=false threshold=28.00
+DYN_THRESHOLD win=2248 q=0 target=288 cap=480 ewma=0.592 heavy=false threshold=28.00
+LIVE enqueue frame=2224 frames=24 queued=24 t=55.634872
+DYN_THRESHOLD win=2272 q=0 target=288 cap=480 ewma=0.327 heavy=false threshold=28.00
+LIVE enqueue frame=2248 frames=24 queued=24 t=55.810086
+LIVE enqueue frame=2272 frames=24 queued=24 t=56.055138
+DYN_THRESHOLD win=2296 q=0 target=288 cap=480 ewma=0.320 heavy=false threshold=28.00
+LIVE enqueue frame=2296 frames=24 queued=24 t=56.534028
+DYN_THRESHOLD win=2320 q=0 target=288 cap=480 ewma=0.379 heavy=false threshold=28.00
+LIVE enqueue frame=2320 frames=24 queued=24 t=57.020374
+DYN_THRESHOLD win=2344 q=0 target=288 cap=480 ewma=0.314 heavy=false threshold=28.00
+DYN_THRESHOLD win=2368 q=0 target=288 cap=480 ewma=0.438 heavy=false threshold=28.00
+LIVE enqueue frame=2344 frames=24 queued=24 t=57.495943
+LIVE enqueue frame=2368 frames=24 queued=24 t=57.692047
+DYN_THRESHOLD win=2392 q=0 target=288 cap=480 ewma=0.250 heavy=false threshold=28.00
+LIVE enqueue frame=2392 frames=24 queued=24 t=57.976386
+DYN_THRESHOLD win=2416 q=0 target=288 cap=480 ewma=0.219 heavy=false threshold=28.00
+LIVE enqueue frame=2416 frames=24 queued=24 t=58.468854
+DYN_THRESHOLD win=2440 q=0 target=288 cap=480 ewma=0.297 heavy=false threshold=28.00
+LIVE enqueue frame=2440 frames=24 queued=24 t=58.976203
+DYN_THRESHOLD win=2464 q=0 target=288 cap=480 ewma=0.367 heavy=false threshold=28.00
+LIVE enqueue frame=2464 frames=24 queued=24 t=59.437342
+DYN_THRESHOLD win=2488 q=0 target=288 cap=480 ewma=0.309 heavy=false threshold=28.00
+LIVE enqueue frame=2488 frames=24 queued=24 t=59.820510
+DYN_THRESHOLD win=2512 q=0 target=288 cap=480 ewma=0.279 heavy=false threshold=28.00
+DYN_THRESHOLD win=2536 q=0 target=288 cap=480 ewma=0.202 heavy=false threshold=28.00
+DYN_THRESHOLD win=2560 q=0 target=288 cap=480 ewma=0.132 heavy=false threshold=28.00
+LIVE enqueue frame=2512 frames=24 queued=24 t=60.488992
+LIVE enqueue frame=2536 frames=24 queued=24 t=60.666175
+DYN_THRESHOLD win=2584 q=24 target=288 cap=480 ewma=0.097 heavy=false threshold=28.00
+LIVE enqueue frame=2560 frames=24 queued=48 t=60.851212
+DYN_THRESHOLD win=2608 q=24 target=288 cap=480 ewma=0.080 heavy=false threshold=28.00
+LIVE enqueue frame=2584 frames=24 queued=48 t=61.042484
+DYN_THRESHOLD win=2632 q=48 target=288 cap=480 ewma=0.071 heavy=false threshold=28.00
+LIVE enqueue frame=2608 frames=24 queued=72 t=61.273272
+DYN_THRESHOLD win=2656 q=72 target=288 cap=480 ewma=0.067 heavy=false threshold=28.00
+LIVE enqueue frame=2632 frames=24 queued=72 t=61.499259
+DYN_THRESHOLD win=2680 q=72 target=288 cap=480 ewma=0.065 heavy=false threshold=28.00
+LIVE enqueue frame=2656 frames=24 queued=96 t=61.700273
+DYN_THRESHOLD win=2704 q=96 target=288 cap=480 ewma=0.064 heavy=false threshold=28.00
+LIVE enqueue frame=2680 frames=24 queued=96 t=61.924949
+DYN_THRESHOLD win=2728 q=96 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=2704 frames=24 queued=120 t=62.155347
+LIVE enqueue frame=2728 frames=24 queued=144 t=62.388599
+DYN_THRESHOLD win=2752 q=96 target=288 cap=480 ewma=0.063 heavy=false threshold=28.00
+LIVE enqueue frame=2752 frames=24 queued=120 t=63.385012
+DYN_THRESHOLD win=2776 q=96 target=288 cap=480 ewma=0.146 heavy=false threshold=28.00
+LIVE enqueue frame=2776 frames=24 queued=96 t=64.146909
+DYN_THRESHOLD win=2800 q=72 target=288 cap=480 ewma=0.219 heavy=false threshold=28.00
+LIVE enqueue frame=2800 frames=24 queued=96 t=64.784147
+DYN_THRESHOLD win=2824 q=48 target=288 cap=480 ewma=0.141 heavy=false threshold=28.00
+LIVE enqueue frame=2824 frames=24 queued=48 t=65.967355
+DYN_THRESHOLD win=2848 q=0 target=288 cap=480 ewma=0.372 heavy=false threshold=28.00
+LIVE enqueue frame=2848 frames=24 queued=24 t=67.709647
+RIFE reuse: source=1441 output=2880 pairs=1440 cut=11 anchor=12 full_reuse=717 rife_pairs=712 patches=809 work_ratio=0.0685 elapsed=68.329s fps=42.15
+DYN_THRESHOLD win=2872 q=0 target=288 cap=480 ewma=1.134 heavy=false threshold=28.00
+RIFE combo shared reuse hints: output=2880 orig=1451 full=717 recompute=712 luma_remaps_skipped=717
+LIVE enqueue frame=2872 frames=8 queued=8 t=68.572294
+STSR writer RIFE reuse-hint alias frames: 717
+STSR stream summary: frames=2880 windows=121 window_frames=24 reuse_hit=94.714% compute_frames=486 warp_frames=0 anchors=142 rects=1338 physical_work=5.665% e2e=69.082s fps=41.690 process=69.082s engine_init=0.000s decode=68.507s planner_total=9.056s planner_over_wall=0.13110 first_plan_latency=1.226s exposed_preprocess_fraction=0.01775 first_window=16 assemble=6.664s warp=0.000s write=2.316s
+STSR shader reuse: frames=486 rects=1338 draw_calls=35390 raster_pixels=23688687601 render_secs=31.668

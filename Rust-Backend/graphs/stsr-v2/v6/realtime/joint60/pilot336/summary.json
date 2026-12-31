@@ -1,0 +1,78 @@
+{
+  "threshold28_nonsparse": {
+    "psnr_overall_db": 40.403,
+    "psnr_mean_frame_db": 43.117,
+    "psnr_min_frame_db": 36.144,
+    "vmaf_mean": 79.923,
+    "vmaf_harmonic": 76.322,
+    "vmaf_min": 42.908
+  },
+  "moe28_full_rife": {
+    "psnr_overall_db": 40.33,
+    "psnr_mean_frame_db": 42.953,
+    "psnr_min_frame_db": 36.39,
+    "vmaf_mean": 79.736,
+    "vmaf_harmonic": 76.281,
+    "vmaf_min": 42.775,
+    "compute_frames": 47,
+    "compute_rects": 79,
+    "shader_render_secs": 1.9604548
+  },
+  "parity28_full_rife": {
+    "psnr_overall_db": 47.645,
+    "psnr_mean_frame_db": 57.082,
+    "psnr_min_frame_db": 38.14,
+    "compute_frames": 111,
+    "compute_rects": 183,
+    "shader_render_secs": 8.983722399999996
+  },
+  "parity32_full_rife": {
+    "psnr_overall_db": 49.8,
+    "psnr_mean_frame_db": 58.232,
+    "psnr_min_frame_db": 38.607,
+    "compute_frames": 133,
+    "compute_rects": 243,
+    "shader_render_secs": 8.300178599999999
+  },
+  "parity35_full_rife": {
+    "psnr_overall_db": 51.292,
+    "psnr_mean_frame_db": 59.259,
+    "psnr_min_frame_db": 39.041,
+    "compute_frames": 135,
+    "compute_rects": 297,
+    "shader_render_secs": 8.213327999999999
+  },
+  "joint_parity38": {
+    "psnr_overall_db": 51.297,
+    "psnr_mean_frame_db": 56.335,
+    "psnr_min_frame_db": 39.035,
+    "vmaf_mean": 96.225,
+    "vmaf_harmonic": 96.005,
+    "vmaf_min": 70.572,
+    "compute_frames": 123,
+    "compute_rects": 333,
+    "shader_render_secs": 8.0977705
+  },
+  "joint_rt6_t39p5": {
+    "psnr_overall_db": 50.305,
+    "psnr_mean_frame_db": 55.753,
+    "psnr_min_frame_db": 39.434,
+    "vmaf_mean": 95.125,
+    "vmaf_harmonic": 94.749,
+    "vmaf_min": 73.993,
+    "compute_frames": 124,
+    "compute_rects": 324,
+    "shader_render_secs": 6.2415494
+  },
+  "joint_rt6_t38": {
+    "psnr_overall_db": 50.106,
+    "psnr_mean_frame_db": 55.589,
+    "psnr_min_frame_db": 39.424,
+    "vmaf_mean": 94.706,
+    "vmaf_harmonic": 94.295,
+    "vmaf_min": 72.964,
+    "compute_frames": 124,
+    "compute_rects": 309,
+    "shader_render_secs": 5.8061834
+  }
+}

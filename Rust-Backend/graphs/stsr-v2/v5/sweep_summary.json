@@ -1,0 +1,355 @@
+{
+  "thresholds": [
+    0,
+    4,
+    8,
+    12,
+    16,
+    20,
+    24,
+    28,
+    32,
+    36,
+    40
+  ],
+  "clips": [
+    "liz",
+    "sagrada",
+    "aharen",
+    "mushoku",
+    "spice"
+  ],
+  "curve": [
+    {
+      "threshold_db": 0,
+      "liz": 40.7446,
+      "sagrada": 43.3579,
+      "aharen": 44.3094,
+      "mushoku": 28.2926,
+      "spice": 30.5398,
+      "mean_psnr_db": 37.4489,
+      "min_psnr_db": 28.2926,
+      "max_psnr_db": 44.3094,
+      "mean_processing_fps": 16.675,
+      "mean_physical_work": 0.0375,
+      "mean_wall_secs": 52.92
+    },
+    {
+      "threshold_db": 4,
+      "liz": 40.824,
+      "sagrada": 42.2681,
+      "aharen": 44.3223,
+      "mushoku": 28.7693,
+      "spice": 30.6577,
+      "mean_psnr_db": 37.3683,
+      "min_psnr_db": 28.7693,
+      "max_psnr_db": 44.3223,
+      "mean_processing_fps": 14.321,
+      "mean_physical_work": 0.0377,
+      "mean_wall_secs": 54.33
+    },
+    {
+      "threshold_db": 8,
+      "liz": 40.7902,
+      "sagrada": 42.0889,
+      "aharen": 44.6157,
+      "mushoku": 29.8666,
+      "spice": 30.9676,
+      "mean_psnr_db": 37.6658,
+      "min_psnr_db": 29.8666,
+      "max_psnr_db": 44.6157,
+      "mean_processing_fps": 10.18,
+      "mean_physical_work": 0.03995,
+      "mean_wall_secs": 72.9
+    },
+    {
+      "threshold_db": 12,
+      "liz": 41.3,
+      "sagrada": 42.4737,
+      "aharen": 44.8064,
+      "mushoku": 30.7605,
+      "spice": 31.615,
+      "mean_psnr_db": 38.1911,
+      "min_psnr_db": 30.7605,
+      "max_psnr_db": 44.8064,
+      "mean_processing_fps": 12.802,
+      "mean_physical_work": 0.04421,
+      "mean_wall_secs": 60.26
+    },
+    {
+      "threshold_db": 16,
+      "liz": 42.1655,
+      "sagrada": 43.4628,
+      "aharen": 45.2088,
+      "mushoku": 32.5967,
+      "spice": 32.3113,
+      "mean_psnr_db": 39.149,
+      "min_psnr_db": 32.3113,
+      "max_psnr_db": 45.2088,
+      "mean_processing_fps": 9.982,
+      "mean_physical_work": 0.05327,
+      "mean_wall_secs": 73.94
+    },
+    {
+      "threshold_db": 20,
+      "liz": 43.3731,
+      "sagrada": 45.0485,
+      "aharen": 46.4915,
+      "mushoku": 35.0643,
+      "spice": 33.2008,
+      "mean_psnr_db": 40.6356,
+      "min_psnr_db": 33.2008,
+      "max_psnr_db": 46.4915,
+      "mean_processing_fps": 13.125,
+      "mean_physical_work": 0.06498,
+      "mean_wall_secs": 61.09
+    },
+    {
+      "threshold_db": 24,
+      "liz": 44.8427,
+      "sagrada": 46.8521,
+      "aharen": 48.1639,
+      "mushoku": 38.0893,
+      "spice": 34.4463,
+      "mean_psnr_db": 42.4789,
+      "min_psnr_db": 34.4463,
+      "max_psnr_db": 48.1639,
+      "mean_processing_fps": 10.843,
+      "mean_physical_work": 0.07864,
+      "mean_wall_secs": 73.2
+    },
+    {
+      "threshold_db": 28,
+      "liz": 46.4129,
+      "sagrada": 48.7061,
+      "aharen": 49.328,
+      "mushoku": 41.1137,
+      "spice": 36.1868,
+      "mean_psnr_db": 44.3495,
+      "min_psnr_db": 36.1868,
+      "max_psnr_db": 49.328,
+      "mean_processing_fps": 14.506,
+      "mean_physical_work": 0.09573,
+      "mean_wall_secs": 65.57
+    },
+    {
+      "threshold_db": 32,
+      "liz": 47.6309,
+      "sagrada": 50.2047,
+      "aharen": 51.2928,
+      "mushoku": 43.8812,
+      "spice": 38.9723,
+      "mean_psnr_db": 46.3964,
+      "min_psnr_db": 38.9723,
+      "max_psnr_db": 51.2928,
+      "mean_processing_fps": 9.868,
+      "mean_physical_work": 0.12113,
+      "mean_wall_secs": 84.07
+    },
+    {
+      "threshold_db": 36,
+      "liz": 48.9768,
+      "sagrada": 51.5347,
+      "aharen": 53.1568,
+      "mushoku": 46.5901,
+      "spice": 42.1751,
+      "mean_psnr_db": 48.4867,
+      "min_psnr_db": 42.1751,
+      "max_psnr_db": 53.1568,
+      "mean_processing_fps": 10.395,
+      "mean_physical_work": 0.16462,
+      "mean_wall_secs": 95.52
+    },
+    {
+      "threshold_db": 40,
+      "liz": 50.2766,
+      "sagrada": 52.8152,
+      "aharen": 54.6484,
+      "mushoku": 49.239,
+      "spice": 45.6129,
+      "mean_psnr_db": 50.5184,
+      "min_psnr_db": 45.6129,
+      "max_psnr_db": 54.6484,
+      "mean_processing_fps": 7.902,
+      "mean_physical_work": 0.23471,
+      "mean_wall_secs": 130.04
+    }
+  ],
+  "average_interpolation": [
+    {
+      "target_mean_psnr": 30,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 31,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 32,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 33,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 34,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 35,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 36,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 37,
+      "threshold_db": null,
+      "method": "below_min"
+    },
+    {
+      "target_mean_psnr": 38,
+      "threshold_db": 10.54,
+      "method": "interpolated_monotone_envelope"
+    },
+    {
+      "target_mean_psnr": 39,
+      "threshold_db": 15.38,
+      "method": "interpolated_monotone_envelope"
+    },
+    {
+      "target_mean_psnr": 40,
+      "threshold_db": 18.29,
+      "method": "interpolated_monotone_envelope"
+    },
+    {
+      "target_mean_psnr": 41,
+      "threshold_db": 20.79,
+      "method": "interpolated_monotone_envelope"
+    },
+    {
+      "target_mean_psnr": 42,
+      "threshold_db": 22.96,
+      "method": "interpolated_monotone_envelope"
+    },
+    {
+      "target_mean_psnr": 43,
+      "threshold_db": 25.11,
+      "method": "interpolated_monotone_envelope"
+    },
+    {
+      "target_mean_psnr": 44,
+      "threshold_db": 27.25,
+      "method": "interpolated_monotone_envelope"
+    },
+    {
+      "target_mean_psnr": 45,
+      "threshold_db": 29.27,
+      "method": "interpolated_monotone_envelope"
+    }
+  ],
+  "per_clip_interpolation_target30to45": {
+    "liz": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      6.96,
+      15.24,
+      18.76,
+      21.71,
+      24.4
+    ],
+    "sagrada": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      4.86,
+      17.36,
+      19.88
+    ],
+    "aharen": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      13.92
+    ],
+    "mushoku": [
+      8.6,
+      12.52,
+      14.7,
+      16.65,
+      18.27,
+      19.9,
+      21.24,
+      22.56,
+      23.88,
+      25.2,
+      26.53,
+      27.85,
+      29.28,
+      30.73,
+      32.18,
+      33.65
+    ],
+    "spice": [
+      null,
+      8.2,
+      14.21,
+      19.1,
+      22.57,
+      25.27,
+      27.57,
+      29.17,
+      30.6,
+      32.03,
+      33.28,
+      34.53,
+      35.78,
+      36.96,
+      38.12,
+      39.29
+    ]
+  },
+  "baseline_secs": {
+    "liz": 515.2561859000125
+  }
+}

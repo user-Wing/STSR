@@ -1,0 +1,28 @@
+#version 450
+// P010 (two 10-bit words packed in each uint) sum of squared differences.
+// One workgroup reduces 256 uint words (512 samples) into one partial uint.
+layout(local_size_x = 256) in;
+layout(std430, binding = 2) writeonly buffer Out { uint partial[]; };
+layout(std430, binding = 4) readonly buffer Ref { uint refw[]; };
+layout(std430, binding = 5) readonly buffer Dst { uint dstw[]; };
+shared uint sums[256];
+void main() {
+    uint gid = gl_WorkGroupID.x;
+    uint lid = gl_LocalInvocationID.x;
+    uint idx = gid * 256u + lid;
+    uint a = refw[idx];
+    uint b = dstw[idx];
+    int a0 = int((a & 0xffffu) >> 6u);
+    int b0 = int((b & 0xffffu) >> 6u);
+    int a1 = int((a >> 16u) >> 6u);
+    int b1 = int((b >> 16u) >> 6u);
+    int d0 = a0 - b0;
+    int d1 = a1 - b1;
+    sums[lid] = uint(d0 * d0 + d1 * d1);
+    barrier();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (lid < stride) sums[lid] += sums[lid + stride];
+        barrier();
+    }
+    if (lid == 0u) partial[gid] = sums[0];
+}

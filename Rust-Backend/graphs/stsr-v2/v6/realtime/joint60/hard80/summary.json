@@ -1,0 +1,98 @@
+{
+  "fullrife_t65": {
+    "overall_psnr_db": 88.741,
+    "mean_frame_psnr_db": 92.061,
+    "min_frame_psnr_db": 83.041,
+    "compute_frames": 80,
+    "physical_work_fraction": 1.0,
+    "shader_render_secs": 13.382822099999998
+  },
+  "fullrife_t39p5": {
+    "overall_psnr_db": 32.095,
+    "mean_frame_psnr_db": 45.422,
+    "min_frame_psnr_db": 25.826,
+    "compute_frames": 43,
+    "physical_work_fraction": 0.1733,
+    "shader_render_secs": 3.7293003999999996
+  },
+  "full_t60": {
+    "overall_psnr_db": 78.438,
+    "mean_frame_psnr_db": 81.516,
+    "min_frame_psnr_db": 72.049,
+    "compute_frames": 80,
+    "physical_work_fraction": 1.0,
+    "shader_render_secs": 12.982227
+  },
+  "full_t55": {
+    "overall_psnr_db": 43.937,
+    "mean_frame_psnr_db": 68.874,
+    "min_frame_psnr_db": 28.364,
+    "compute_frames": 80,
+    "physical_work_fraction": 0.9832,
+    "shader_render_secs": 13.0453705
+  },
+  "rt2_t39p5": {
+    "overall_psnr_db": 32.848,
+    "mean_frame_psnr_db": 45.74,
+    "min_frame_psnr_db": 25.826,
+    "compute_frames": 43,
+    "physical_work_fraction": 0.1748,
+    "shader_render_secs": 3.4158878
+  },
+  "rt6_t39p5": {
+    "overall_psnr_db": 34.531,
+    "mean_frame_psnr_db": 46.724,
+    "min_frame_psnr_db": 25.826,
+    "compute_frames": 43,
+    "physical_work_fraction": 0.1657,
+    "shader_render_secs": 6.458686800000001
+  },
+  "rt6_t45": {
+    "overall_psnr_db": 42.102,
+    "mean_frame_psnr_db": 51.931,
+    "min_frame_psnr_db": 28.251,
+    "compute_frames": 46,
+    "physical_work_fraction": 0.1985,
+    "shader_render_secs": 6.6728475
+  },
+  "rt6_t55": {
+    "overall_psnr_db": 46.542,
+    "mean_frame_psnr_db": 60.651,
+    "min_frame_psnr_db": 40.219,
+    "compute_frames": 66,
+    "physical_work_fraction": 0.5841,
+    "shader_render_secs": 8.239168600000001
+  },
+  "rt6_t65": {
+    "overall_psnr_db": 46.551,
+    "mean_frame_psnr_db": 69.017,
+    "min_frame_psnr_db": 40.219,
+    "compute_frames": 66,
+    "physical_work_fraction": 0.5844,
+    "shader_render_secs": 7.9640974
+  },
+  "rt2_t55": {
+    "overall_psnr_db": 55.96,
+    "mean_frame_psnr_db": 65.808,
+    "min_frame_psnr_db": 50.836,
+    "compute_frames": 66,
+    "physical_work_fraction": 0.6564,
+    "shader_render_secs": 8.5772557
+  },
+  "rt2_t60": {
+    "overall_psnr_db": 56.045,
+    "mean_frame_psnr_db": 70.804,
+    "min_frame_psnr_db": 50.838,
+    "compute_frames": 66,
+    "physical_work_fraction": 0.657,
+    "shader_render_secs": 8.6638706
+  },
+  "rt2_t65": {
+    "overall_psnr_db": 56.054,
+    "mean_frame_psnr_db": 75.94,
+    "min_frame_psnr_db": 50.838,
+    "compute_frames": 66,
+    "physical_work_fraction": 0.6571,
+    "shader_render_secs": 8.5982702
+  }
+}
