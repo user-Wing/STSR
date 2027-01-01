@@ -1,5 +1,7 @@
 # STSR — 时空复用超分内核（3FUI-RS 基线导出）
 
+所有AI禁止修改该文件，此ReadME必须人工维护。代码上传时排除这个文件。
+
 本仓库是 3FUI-RS 视频增强内核 `Rust-Backend`（crate `enhance`）的 STSR 基线导出：把 STSR 复用引擎、纯着色器复用、原生 Vulkan RIFE 复用和在线 RIFE+MoeSR 联合流处理合并到同一条基线。
 
 - 基线来源（3FUI-RS 本地仓库）：`stsr-realesrgan-reuse-v2`（`df324a0`）与 `rife-reuse-baseline`（`540e8d1`），合并提交 `dd4ee57`。
