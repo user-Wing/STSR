@@ -102,6 +102,19 @@ fn load_api() -> Option<&'static Api> {
         // the shim's imports by base name.
         for prefix in ["avutil-", "avcodec-", "avformat-"] {
             let path = find_dll(&dir, prefix)?;
+            // Resolve FFmpeg's transitive dependencies beside the selected DLL.
+            // PATH can contain another build with the same DLL names.
+            #[cfg(windows)]
+            let lib: Library = {
+                use libloading::os::windows::{self, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
+                let path = std::path::absolute(path).ok()?;
+                unsafe {
+                    windows::Library::load_with_flags(
+                        &path, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+                    )
+                }.ok()?.into()
+            };
+            #[cfg(not(windows))]
             let lib = unsafe { Library::new(&path) }.ok()?;
             libs.push(lib);
         }

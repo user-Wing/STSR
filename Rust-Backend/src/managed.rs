@@ -9,7 +9,10 @@ fn check(root: &Path, path: &Path, weights: bool, shaders: bool) -> Result<()> {
         .to_ascii_lowercase();
     let folder = match suffix.as_str() {
         "vksr" if weights => "Weights",
-        "glsl" | "hlsl" | "vsrhlsl" | "a4kvk" | "stellium" if shaders => "shaders",
+        "glsl" | "hlsl" | "a4kvk" | "stellium" if shaders => "shaders",
+        #[cfg(windows)]
+        "vsrhlsl" if shaders && !weights && path.file_name().is_some_and(|n|
+            n.eq_ignore_ascii_case("OpenNGU-AA-Medium-BestMatch-2x-SDR.hlsl.vsrhlsl")) => "shaders",
         _ => bail!("Unsupported managed model: {}", path.display()),
     };
     let resolved = path
@@ -88,6 +91,11 @@ mod tests {
         validate(&args, &root)?;
         args.model = Some(shader.clone());
         validate(&args, &root)?;
+        let legacy = root.join("shaders/test.vsrhlsl");
+        std::fs::write(&legacy, b"VSRHLSL1")?;
+        args.model = Some(legacy);
+        assert!(validate(&args, &root).is_err());
+        args.model = Some(ok.clone());
         args.rife = Some(shader);
         assert!(validate(&args, &root).is_err());
         args.rife = None;

@@ -116,7 +116,7 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["plain","rife","tile"])]
     linalg: bool,
     /// Raw P010LE, center-sited chroma, no Y4M header.
-    #[arg(long, conflicts_with = "preview_file")]
+    #[arg(long)]
     p010: bool,
     /// Raw 12-bit Y412 (U,Y,V,A in high bits), no Y4M header.
     #[arg(long, conflicts_with_all = ["preview_file","plain","tile","hdr_peak"])]
@@ -153,6 +153,9 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["sequence", "lanczos", "hdr_peak", "hdr_model"])]
     #[cfg_attr(windows, arg(conflicts_with_all=["av1_nvenc","linalg"]))]
     stsr: bool,
+    /// Wrap windowed 2x P010 output in planar 10-bit Y4M for the desktop pipe.
+    #[arg(long, requires_all = ["stsr","p010","stsr_stream_window"], conflicts_with_all = ["stsr_pace_fps","stsr_realtime","rife_combo","discard","stsr_plan_only"])]
+    stsr_y4m: bool,
     /// Reuse unchanged inference windows of a single-frame graph or Compact model (Y4M).
     #[arg(long, value_name="INPUT_PSNR", requires="model", conflicts_with_all=[
         "stsr","rife","p010","hdr_model","hdr_peak","stsr_no_reuse"
@@ -249,7 +252,7 @@ pub struct Args {
     /// Decoder backend for STSR planning and processing:
     /// auto, d3d11va, d3d12va, amf, vulkan, qsv, nvdec/cuda, software.
     #[arg(long)]
-    #[cfg_attr(windows, arg(default_value = "d3d11va"))]
+    #[cfg_attr(windows, arg(default_value = "auto"))]
     #[cfg_attr(not(windows), arg(default_value = "software"))]
     stsr_decode: String,
     /// Experimental RIFE 2x temporal reuse: static blocks copy from the
@@ -262,6 +265,9 @@ pub struct Args {
     /// Mean absolute 8-bit luma difference at or below which a block is static.
     #[arg(long, default_value_t = 1.0)]
     rife_reuse_threshold: f32,
+    /// Override RIFE MAD with per-block luma PSNR in dB.
+    #[arg(long, requires = "rife_reuse", conflicts_with = "rife_reuse_threshold")]
+    rife_reuse_psnr: Option<f32>,
     /// Context halo (input pixels) around each moving RIFE region.
     #[arg(long, default_value_t = 32)]
     rife_reuse_halo: u32,
@@ -324,9 +330,11 @@ impl Args {
             ensure!(!self.stsr_no_reuse || (self.stsr_base.is_none() && self.stsr_region.is_none()),
                 "Full inference cannot use a secondary model");
         }
+        ensure!(self.rife_reuse_psnr.is_none_or(|db| (0.0..=50.0).contains(&db)), "Invalid RIFE PSNR");
         ensure!((0.0..=100.0).contains(&self.stsr_threshold), "Invalid STSR threshold");
         ensure!(!self.y412 || self.depth == 12, "Y412 requires --depth 12");
         if let Some(path) = &self.preview_file {
+            ensure!(!self.p010 || self.stsr_y4m, "Raw P010 output cannot be previewed");
             ensure!(!path.exists(), "Preview path must be unused");
         }
         ensure!(
@@ -399,6 +407,7 @@ impl Args {
             ensure!(self.scale == Some(2), "STSR requires --scale 2");
         }
         ensure!(!self.stsr_plan_only || self.stsr, "--stsr-plan-only requires --stsr");
+        ensure!(!self.stsr_y4m || self.stsr_stream_window > 0, "Y4M requires windowed STSR");
         if self.stsr_stream_window > 0 {
             ensure!(self.stsr, "--stsr-stream-window requires --stsr");
             ensure!(
@@ -691,19 +700,14 @@ impl Sr {
                         },
                     );
                     #[cfg(windows)]
-                    if opt.half()
-                        && scale == 2
-                        && !opt.plain
-                        && let Some(pkg) = vsp::fused(&path)
+                    if opt.half() && !opt.plain && scale == 2 && opt.adapter == 0
+                        && let Some(pkg) = vsp::preferred(&path)
                     {
-                        return Ok(Self::Hlsl(Box::new(hlsl::Renderer::open(
-                            &pkg,
-                            s.w,
-                            s.h,
-                            scale,
-                            true,
-                            opt.rife.is_none().then_some(opt.depth),
-                        )?)));
+                        match hlsl::Renderer::open(&pkg, s.w, s.h, scale, true,
+                            opt.rife.is_none().then_some(opt.depth)) {
+                            Ok(r) => return Ok(Self::Hlsl(Box::new(r))),
+                            Err(e) => eprintln!("Windows shader unavailable ({e:#}), using Vulkan"),
+                        }
                     }
                     #[cfg(windows)]
                     if ext(&path) == "hlsl"
@@ -1173,16 +1177,43 @@ fn cli(managed: bool) -> Result<()> {
         let exe = std::env::current_exe()?;
         let root = exe.parent().context("Missing application directory")?;
         managed::validate(&opt, root)?;
-        #[cfg(windows)]
-        if (opt.linalg || opt.av1_nvenc || opt.p010)
-            && let Some(model) = opt.model.as_ref()
-            && model.file_name().is_some_and(|n| n.eq_ignore_ascii_case("moesr-50k.hlsl"))
-        {
-            use sha2::{Digest, Sha256};
-            let digest = Sha256::digest(std::fs::read(model)?);
-            ensure!(format!("{digest:x}") == "5ecdfa7cfe1576efcd98f7dc31df96b64fd43b24be43fdc5eeef7103a052ed77",
-                "Unrecognized MoeSR shader for packed output");
-            opt.model = Some(root.join("Weights/Compact/MoeSR-50K.vksr"));
+        if opt.stsr_shader.as_deref().is_some_and(|p| ext(p) == "glsl") {
+            ensure!(opt.model.is_none(), "Choose a single STSR shader");
+            opt.model = opt.stsr_shader.take();
+        }
+        if let Some(model) = opt.model.as_ref() {
+            let name = model.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            if matches!(name.as_str(), "moesr-50k.glsl" | "moesr-50k.hlsl") {
+                use sha2::{Digest, Sha256};
+                let digest = Sha256::digest(std::fs::read(model)?);
+                let expected = if name.ends_with(".glsl") {
+                    "7f87bf8b69234b3ff59bf728cc86c0c22362fc3a5f760da8949702fc3312ed76"
+                } else {
+                    "5ecdfa7cfe1576efcd98f7dc31df96b64fd43b24be43fdc5eeef7103a052ed77"
+                };
+                ensure!(format!("{digest:x}") == expected, "Unrecognized MoeSR shader");
+                opt.model = Some(root.join("Weights/Compact/MoeSR-50K.vksr"));
+            } else if name == "anime4k-mode-a.glsl" && (opt.stsr || opt.direct()) {
+                let pack = root.join("shaders/Anime4K-A.a4kvk");
+                if opt.stsr {
+                    ensure!(opt.stsr_shader.is_none(), "Choose a single STSR shader");
+                    opt.model = None;
+                    opt.stsr_shader = Some(pack);
+                } else {
+                    opt.model = Some(pack);
+                }
+            }
+            #[cfg(windows)]
+            if opt.stsr && opt.adapter == 0 && opt.half()
+                && let Some(p) = opt.model.as_deref().filter(|p| ext(p) == "glsl")
+                && let Some(pkg) = vsp::preferred(p)
+            {
+                ensure!(opt.stsr_shader.is_none(), "Choose a single STSR shader");
+                opt.model = None;
+                opt.stsr_shader = Some(pkg);
+            }
+            ensure!(!opt.stsr || opt.model.as_deref().is_none_or(|p| ext(p) != "glsl"),
+                "No sparse Vulkan graph for this shader");
             managed::validate(&opt, root)?;
         }
     }

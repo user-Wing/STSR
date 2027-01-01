@@ -3,21 +3,20 @@ use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-pub fn fused(file: &Path) -> Option<PathBuf> {
-    // 只为未修改的 Mode A 文件自动选择已知的融合包。
-    let digest = |p: &Path| {
-        std::fs::read(p)
-            .ok()
-            .map(|v| format!("{:x}", Sha256::digest(v)))
-    };
-    match digest(file)?.as_str() {
-        "8aab34125058b707ada430cea04d31c373c159102f3e0e33ee35569c30f4599a"
-        | "27264a412fbebf203253f280d39acc4cacd42be58bc01d0cf719d61dd6d12adf" => (),
+/// Only use the Windows kernels measured against these bundled sources.
+pub fn preferred(file: &Path) -> Option<PathBuf> {
+    let digest = |p: &Path| std::fs::read(p).ok().map(|v| format!("{:x}", Sha256::digest(v)));
+    let (ext, expected) = match digest(file)?.as_str() {
+        "27264a412fbebf203253f280d39acc4cacd42be58bc01d0cf719d61dd6d12adf" =>
+            ("glsl.vsrhlsl", "a14cb74a0ad55e702c897ac13ad3f9d40e1ecce39480bfb444ff201140ca4e67"),
+        "9962778a31e82f7f6a7d3f07bda3b5e5134cd8da560f27d0cae372322c1aa138" =>
+            ("hlsl.vsrhlsl", "7ff140088500d76c9b03a14c9c3af49db4dfa68aaa94444a1c6b1882b2d1a865"),
+        "3eefb31b4e815dadcd817d979fe18cf2f8e72f1fa1aa9942cdf73844b41525c9" =>
+            ("hlsl", "7b9b57b9bfb7865020c48f057df92be4d9d3336a3323c207026a8954fceb2c18"),
         _ => return None,
-    }
-    let path = file.with_extension("glsl.vsrhlsl");
-    (digest(&path)? == "a14cb74a0ad55e702c897ac13ad3f9d40e1ecce39480bfb444ff201140ca4e67")
-        .then_some(path)
+    };
+    let path = file.with_extension(ext);
+    (digest(&path)?.as_str() == expected).then_some(path)
 }
 
 pub struct Stage<'a> {

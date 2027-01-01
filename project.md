@@ -31,7 +31,7 @@
 
 ## 5. 界面
 
-桌面菜单由 `../3FUI-RS/GPUI-3FUI/src/video_enhancer.rs` 与 `video_enhancer/models.rs` 维护，分开列出单帧模型、流式处理模型和着色器，选择架构和权重后生成内核参数。着色器从同级权重库的 `Weights/Shaders` 发布到应用目录的 `shaders`。MoeSR-50K 的 Compact 包由 SeedVR2 与显存直连内部使用。直连新增能力通过后端参数使用。
+桌面菜单由 `../3FUI-RS/GPUI-3FUI/src/video_enhancer.rs` 与 `video_enhancer/models.rs` 维护，分开列出单帧模型、流式处理模型和着色器，选择架构和权重后生成内核参数。着色器从同级权重库的 `Weights/Shaders` 发布到应用目录的 `shaders`。MoeSR-50K 的 Compact 包由 SeedVR2 与显存直连内部使用。单帧 VKSR、BasicVSR++ 与 SeedVR2 的全算可直接送入 NVENC。复用走独立输出管道。
 
 ## 6. 依赖
 
@@ -46,6 +46,8 @@
 `src/stsr.rs` 约 8000 行，计划构建和在线调度修改风险较高。`src/rife_reuse.rs` 约 1800 行，`src/reuse/mod.rs` 约 1200 行。新增共享判据优先写入 `src/reuse/matching.rs` 并覆盖切镜、空样本和重复画面。设备执行与复制逻辑留在 Vulkan 层。
 
 ## 9. 同步
+
+两份 Rust-Backend 共用源文件。Windows 渲染选择见 src/vsp.rs 和 src/lib.rs，SIMD 亮度展开与 P010 解包见 src/stsr.rs 和 src/video.rs。修改后核对源码与构建脚本，再单独构建桌面程序。
 
 STSR 是本轮内核合并目标。向 3FUI-RS 同步时先检查另一工作区的并行改动，逐文件核对，再重新构建宿主。只传代码和文档，保留各端模型与本地实验。改动路径、模型协议或部署方式时同步本页。
 

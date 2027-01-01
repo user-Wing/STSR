@@ -102,9 +102,11 @@ pub(crate) fn mark_dirty(
     h: usize,
     block: usize,
     threshold: f32,
+    psnr: Option<f32>,
     dirty: &mut [bool],
 ) -> (u64, u64) {
     let nx = w.div_ceil(block);
+    let limit_mse = psnr.map(|db| f64::from(mse_limit(db)) * 65472f64.powi(2));
     let thr = threshold as f64 * 256.0; // 16-bit expanded codes, 8-bit units
     let mut moving = 0u64;
     let mut total = 0u64;
@@ -115,26 +117,31 @@ pub(crate) fn mark_dirty(
         while bx0 < w {
             let x1 = (bx0 + block).min(w);
             total += 1;
-            let count = (x1 - bx0).div_ceil(2) * (y1 - by0).div_ceil(2);
-            let limit = thr * count as f64;
-            let mut sum_ab = 0u32;
-            let mut first = by0;
-            #[cfg(target_arch = "x86_64")]
-            if x1 - bx0 == 32 && is_x86_feature_detected!("avx2") {
-                let i = by0 * w + bx0;
-                sum_ab = unsafe { sampled_sad32(&a[i..], &b[i..], w, y1 - by0) };
-                first = y1;
-            }
-            for y in (first..y1).step_by(2) {
-                let row = y * w;
-                let src = &a[row + bx0..row + x1];
-                let dst = &b[row + bx0..row + x1];
-                sum_ab += src.iter().zip(dst).step_by(2)
-                    .map(|(&x, &y)| x.abs_diff(y) as u32).sum::<u32>();
-                if sum_ab as f64 > limit { break; }
-            }
             let index = (by0 / block) * nx + bx0 / block;
-            let changed = refresh(sum_ab.into(), count, thr);
+            let changed = if let Some(limit) = limit_mse {
+                let (mse, _) = luma_block_error(a, b, w, bx0, by0, x1, y1, 0, 0).unwrap();
+                refresh(mse, 1, limit)
+            } else {
+                let count = (x1 - bx0).div_ceil(2) * (y1 - by0).div_ceil(2);
+                let limit = thr * count as f64;
+                let mut sum_ab = 0u32;
+                let mut first = by0;
+                #[cfg(target_arch = "x86_64")]
+                if x1 - bx0 == 32 && is_x86_feature_detected!("avx2") {
+                    let i = by0 * w + bx0;
+                    sum_ab = unsafe { sampled_sad32(&a[i..], &b[i..], w, y1 - by0) };
+                    first = y1;
+                }
+                for y in (first..y1).step_by(2) {
+                    let row = y * w;
+                    let src = &a[row + bx0..row + x1];
+                    let dst = &b[row + bx0..row + x1];
+                    sum_ab += src.iter().zip(dst).step_by(2)
+                        .map(|(&x, &y)| x.abs_diff(y) as u32).sum::<u32>();
+                    if sum_ab as f64 > limit { break; }
+                }
+                refresh(sum_ab.into(), count, thr)
+            };
             dirty[index] = previous[index] || changed;
             previous[index] = changed;
             moving += u64::from(dirty[index]);

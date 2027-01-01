@@ -3432,6 +3432,70 @@ fn expand_luma10(code: u16) -> u16 {
     x + ((x as u32 * 10997 + 33124) >> 16) as u16
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn append_luma_avx2(dst: &mut Vec<u16>, src: &[u16]) {
+    use std::arch::x86_64::*;
+    dst.reserve(src.len());
+    let start = dst.len();
+    let n = src.len() / 16 * 16;
+    unsafe {
+        let out = dst.as_mut_ptr().add(start);
+        for i in (0..n).step_by(16) {
+            let y = _mm256_loadu_si256(src.as_ptr().add(i).cast());
+            let x = _mm256_min_epu16(_mm256_subs_epu16(y, _mm256_set1_epi16(64)), _mm256_set1_epi16(876));
+            let k = _mm256_set1_epi16(10997);
+            let hi = _mm256_mulhi_epu16(x, k);
+            let lo = _mm256_mullo_epi16(x, k);
+            // Adding 33124 carries if the unsigned low word is >= 32412.
+            let carry = _mm256_cmpgt_epi16(_mm256_xor_si256(lo, _mm256_set1_epi16(i16::MIN)), _mm256_set1_epi16(-357));
+            let result = _mm256_sub_epi16(_mm256_add_epi16(x, hi), carry);
+            _mm256_storeu_si256(out.add(i).cast(), result);
+        }
+        dst.set_len(start + n);
+    }
+    dst.extend(src[n..].iter().copied().map(expand_luma10));
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn append_luma_avx512(dst: &mut Vec<u16>, src: &[u16]) {
+    use std::arch::x86_64::*;
+    dst.reserve(src.len());
+    let start = dst.len();
+    let n = src.len() / 32 * 32;
+    // Both buffers cover n words. Commit the initialized portion before the tail.
+    unsafe {
+        let out = dst.as_mut_ptr().add(start);
+        for i in (0..n).step_by(32) {
+            let y = _mm512_loadu_si512(src.as_ptr().add(i).cast());
+            let x = _mm512_min_epu16(_mm512_subs_epu16(y, _mm512_set1_epi16(64)), _mm512_set1_epi16(876));
+            let k = _mm512_set1_epi16(10997);
+            let sum = _mm512_add_epi16(x, _mm512_mulhi_epu16(x, k));
+            let carry = _mm512_cmpge_epu16_mask(_mm512_mullo_epi16(x, k), _mm512_set1_epi16(32412));
+            let result = _mm512_mask_add_epi16(sum, carry, sum, _mm512_set1_epi16(1));
+            _mm512_storeu_si512(out.add(i).cast(), result);
+        }
+        dst.set_len(start + n);
+    }
+    dst.extend(src[n..].iter().copied().map(expand_luma10));
+}
+
+fn append_luma10(dst: &mut Vec<u16>, src: &[u16]) {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") {
+        unsafe { append_luma_avx512(dst, src) };
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: checked the CPU feature. The kernel reserves its output.
+        unsafe { append_luma_avx2(dst, src) };
+        return;
+    }
+    dst.extend(src.iter().copied().map(expand_luma10));
+}
+
 fn cpu_luma_from_native(
     frames: &[Vec<u16>],
     prev_y: Option<&[u16]>,
@@ -4869,13 +4933,14 @@ fn run_windowed(
     let combo420 = opt.rife_combo && opt.stsr_hybrid_shader.is_none()
         && std::env::var_os("RIFE_COMBO_420").is_some();
     let compact420 = (matches!(model, Some(Model::Compact(_))) || vk_pack.is_some()) && source.left_420p10 && (!opt.rife_combo || combo420)
-        && opt.stsr_hybrid_shader.is_none() && opt.stsr_decode == "software"
-        && (std::env::var_os("STSR_NATIVE420").is_some() || combo420);
+        && opt.stsr_hybrid_shader.is_none() && matches!(opt.stsr_decode.as_str(), "software" | "auto" | "d3d11va")
+        && (vk_pack.is_some() || std::env::var_os("STSR_NATIVE420").is_some() || combo420
+            || opt.model.as_ref().and_then(|p| p.file_name()).is_some_and(|n| n.eq_ignore_ascii_case("MoeSR-50K.vksr")));
     let init_engine = || -> Result<Option<Box<dyn Engine>>> {
         let Some(path) = vk_pack else {
             return model.map(|m| m.open_input(opt, source, compact420)).transpose();
         };
-        ensure!(compact420, "Vulkan pack requires STSR_NATIVE420=1, software decode and left 420p10 BT.709");
+        ensure!(compact420, "Vulkan pack requires software or D3D11VA decode and left 420p10 BT.709");
         let data = fs::read(path)?;
         let kernel = TextureModel::shader(path, &data)?;
         TextureEngine::new(kernel, source.w, source.h, opt.adapter, true).map(|e| Some(Box::new(e) as Box<dyn Engine>))
@@ -4884,17 +4949,10 @@ fn run_windowed(
     let mut engine_init = Duration::ZERO;
     let process_start = Instant::now();
     // Keep native 4:2:0 until the GPU reads the requested patches.
-    let native420 = compact420 || opt.stsr_shader.is_some()
-        && opt.stsr_hybrid_shader.is_none()
-        && (std::env::var_os("STSR_NATIVE420").is_some() || combo420);
-    // In-process hardware decode (STSR_FFDEC=1 + d3d11va/auto) hands us P010
-    // semiplanar frames (10-bit codes in the high bits); software decode is
-    // planar yuv420p10le with codes in the low bits.
-    let p010_input = native420
-        && !opt.rife_combo
-        && crate::ffdec::wanted()
-        && matches!(opt.stsr_decode.as_str(), "d3d11va" | "auto")
-        && crate::ffdec::available();
+    let native420 = compact420 || (opt.stsr_shader.is_some() && source.left_420p10
+        && (!opt.rife_combo || combo420)
+        && opt.stsr_hybrid_shader.is_none() && matches!(opt.stsr_decode.as_str(), "software" | "auto" | "d3d11va"));
+    let p010_input = false; // Decoder normalizes STSR input to planar 10-bit.
     // D3D11 compute block analyser: decoded Y planes are uploaded to the GPU
     // planner; the CPU only receives per-block statistics instead of running
     // full-resolution MSE/motion/DC loops itself.
@@ -5085,7 +5143,6 @@ fn run_windowed(
                     } else {
                         Decoder::start(opt, &src, None, 1)?
                     };
-                    let p010 = decoder.p010();
                     let mut decode_total = Duration::ZERO;
                     let mut last_luma: Option<Vec<u16>> = None;
                     let mut last_y: Option<Vec<u16>> = None;
@@ -5128,12 +5185,8 @@ fn run_windowed(
                             luma.clear();
                             luma.reserve(count * pixels);
                             for frame in &frames {
-                                // Decoder produces limited-range 10-bit Y shifted into
-                                // the 16-bit container. Keep the same 0..1023 code
-                                // domain as the dedicated gray10le planning path.
                                 if native420 {
-                                    luma.extend(frame[..pixels].iter().map(|&v|
-                                        expand_luma10(if p010 { v >> 6 } else { v })));
+                                    append_luma10(&mut luma, &frame[..pixels]);
                                 } else {
                                     luma.extend(plan_luma10(frame, pixels));
                                 }
@@ -5197,7 +5250,6 @@ fn run_windowed(
                             } else {
                                 Decoder::start_at(opt, &src, None, 1, Some(seek))?
                             };
-                            let p010 = decoder.p010();
                             let mut last_luma: Option<Vec<u16>> = None;
                             let mut last_y: Option<Vec<u16>> = None;
                             if preroll {
@@ -5210,7 +5262,7 @@ fn run_windowed(
                                     last_luma = Some(if native420 {
                                         frame[..pixels]
                                             .iter()
-                                            .map(|&v| expand_luma10(if p010 { v >> 6 } else { v }))
+                                            .map(|&v| expand_luma10(v))
                                             .collect()
                                     } else {
                                         plan_luma10(&frame, pixels)
@@ -5240,8 +5292,7 @@ fn run_windowed(
                                     let mut luma = Vec::with_capacity(count * pixels);
                                     for frame in &frames {
                                         if native420 {
-                                            luma.extend(frame[..pixels].iter().map(|&v|
-                                                expand_luma10(if p010 { v >> 6 } else { v })));
+                                            append_luma10(&mut luma, &frame[..pixels]);
                                         } else {
                                             luma.extend(plan_luma10(frame, pixels));
                                         }
@@ -5752,6 +5803,32 @@ fn run_windowed(
                 // delivery runs on its own thread, both threads must be able
                 // to access stdout independently.
                 let mut out = io::BufWriter::with_capacity(2 << 20, io::stdout());
+                let mut planes = Vec::<u16>::new();
+                let mut preview = None;
+                if opt.stsr_y4m {
+                    let header = format!("YUV4MPEG2 W{} H{} F{}:{} Ip A{}:{} C420p10 XCOLORRANGE=LIMITED\n",
+                        source.w * 2, source.h * 2, source.fps[0], source.fps[1], source.sar[0], source.sar[1]);
+                    out.write_all(header.as_bytes())?;
+                    preview = opt.preview_file.as_ref().map(|p| crate::video::Preview::new(p, &header));
+                    planes.resize(source.w * source.h * 6, 0);
+                }
+                let mut emit = |out: &mut io::BufWriter<io::Stdout>, frame: &[u8]| -> Result<()> {
+                    if opt.stsr_y4m {
+                        ensure!(frame.len() == planes.len() * 2, "Unexpected P010 frame size");
+                        let (y, uv) = planes.split_at_mut(source.w * source.h * 4);
+                        let (src_y, src_uv) = frame.split_at(y.len() * 2);
+                        bytemuck::cast_slice_mut(y).copy_from_slice(src_y);
+                        crate::video::unpack_p010(y, bytemuck::try_cast_slice(src_uv)
+                            .map_err(|_| anyhow::anyhow!("Unaligned P010 frame"))?, uv);
+                        let bytes = bytemuck::cast_slice(&planes);
+                        if let Some(p) = &mut preview { p.publish(bytes)?; }
+                        out.write_all(b"FRAME\n")?;
+                        out.write_all(bytes)?;
+                    } else {
+                        out.write_all(frame)?;
+                    }
+                    Ok(())
+                };
                 let mut assemble = Duration::ZERO;
                 let mut warp = Duration::ZERO;
                 let mut write = Duration::ZERO;
@@ -6083,7 +6160,7 @@ fn run_windowed(
                                     );
                                 }
                                 let tw = Instant::now();
-                                if !opt.discard { out.write_all(prev_arc.as_slice())?; }
+                                if !opt.discard { emit(&mut out, prev_arc.as_slice())?; }
                                 write += tw.elapsed();
                             }
                             prev2_final = prev_final.clone();
@@ -6121,7 +6198,7 @@ fn run_windowed(
                                     );
                                 }
                                 let tw = Instant::now();
-                                if !opt.discard { out.write_all(old_prev2.as_slice())?; }
+                                if !opt.discard { emit(&mut out, old_prev2.as_slice())?; }
                                 write += tw.elapsed();
                             }
                             prev_final = Some(old_prev2);
@@ -6154,7 +6231,7 @@ fn run_windowed(
                                 let _ = outbuf_tx.try_send(patch);
                                 assemble += t.elapsed();
                                 let tw = Instant::now();
-                                if !opt.discard { out.write_all(prev)?; }
+                                if !opt.discard { emit(&mut out, prev)?; }
                                 write += tw.elapsed();
                                 updated_frames += 1;
                                 continue;
@@ -6367,7 +6444,7 @@ fn run_windowed(
                         }
                         if deliver_tx.is_none() {
                             let t = Instant::now();
-                            if !opt.discard { out.write_all(&frame)?; }
+                            if !opt.discard { emit(&mut out, &frame)?; }
                             write += t.elapsed();
                         }
                         let new_frame = Arc::new(frame);
@@ -7684,6 +7761,21 @@ pub fn run(mut opt: Args, source: &Source, start_instant: Instant) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_luma_append_matches_scalar_with_unaligned_tail() {
+        let src: Vec<u16> = (0..=u16::MAX).chain([64, 940, 511]).collect();
+        let mut actual = vec![17];
+        append_luma10(&mut actual, &src);
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") {
+            let mut avx2 = vec![17];
+            unsafe { append_luma_avx2(&mut avx2, &src) };
+            assert_eq!(avx2, actual);
+        }
+        assert_eq!(actual[0], 17);
+        assert!(actual[1..].iter().copied().eq(src.into_iter().map(expand_luma10)));
+    }
 
     #[test]
     fn fixed_point_luma_expansion_is_exact() {

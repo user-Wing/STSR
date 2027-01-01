@@ -578,13 +578,26 @@ mod tests {
     }
 
     #[test]
+    fn psnr_motion_uses_squared_error_and_previous_pair() {
+        let a = [0u16; 9];
+        let mut b = a;
+        b[8] = 655;
+        let mut prev = [false; 4];
+        let mut dirty = [false; 4];
+        for (db, expected) in [(39., false), (41., true), (39., true), (39., false)] {
+            mark_dirty(&mut prev, &a, &b, 3, 3, 2, 0., Some(db), &mut dirty);
+            assert_eq!(dirty, [false, false, false, expected]);
+        }
+    }
+
+    #[test]
     fn sampled_motion_matches_scalar_on_ragged_edges() {
         let (w, h) = (87, 41);
         let a: Vec<_> = (0..w*h).map(|i| (i * 5413) as u16).collect();
         let b: Vec<_> = (0..w*h).map(|i| (i * 5399) as u16).collect();
         for threshold in [0., 26., 48., 98., 255.] {
             let mut dirty = [false; 6];
-            mark_dirty(&mut [false; 6], &a, &b, w, h, 32, threshold, &mut dirty);
+            mark_dirty(&mut [false; 6], &a, &b, w, h, 32, threshold, None, &mut dirty);
             for (idx, &changed) in dirty.iter().enumerate() {
                 let (x, y) = (idx % 3 * 32, idx / 3 * 32);
                 let mut sum = 0;
@@ -607,7 +620,7 @@ mod tests {
         let mut prev = [false];
         let mut dirty = [false];
         for (left, right, expected) in [(&a, &b, true), (&b, &b, true), (&b, &b, false)] {
-            assert_eq!(mark_dirty(&mut prev, left, right, 4, 4, 4, 1., &mut dirty),
+            assert_eq!(mark_dirty(&mut prev, left, right, 4, 4, 4, 1., None, &mut dirty),
                        (u64::from(expected), 1));
             assert_eq!(dirty[0], expected);
         }
@@ -1321,7 +1334,7 @@ pub fn run(opt: &Args, source: &crate::video::Source, overall: Instant) -> Resul
         t = Instant::now();
         if inter { previous_motion.fill(false); }
         let (moving, total) = mark_dirty(
-            &mut previous_motion, &a16, &b16, w, h, block, threshold, &mut dirty_blocks,
+            &mut previous_motion, &a16, &b16, w, h, block, threshold, opt.rife_reuse_psnr, &mut dirty_blocks,
         );
         times.analysis_ms += t.elapsed().as_secs_f64() * 1000.;
         if !has_prev_x {
@@ -1668,6 +1681,7 @@ pub fn run(opt: &Args, source: &crate::video::Source, overall: Instant) -> Resul
             "scene_threshold": opt.scene_threshold,
             "block": opt.rife_reuse_block,
             "threshold": opt.rife_reuse_threshold,
+            "psnr_db": opt.rife_reuse_psnr,
             "halo": opt.rife_reuse_halo,
             "source_frames": source_frames,
             "output_frames": output.count,

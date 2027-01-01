@@ -253,6 +253,7 @@ pub struct Decoder {
     errors: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
     remaining: Option<u64>,
     p010: bool,
+    chroma: Vec<u16>,
 }
 
 /// FFmpeg input-side decoder selection for STSR's planning and processing
@@ -336,7 +337,9 @@ impl Decoder {
             && crate::ffdec::wanted()
             && (matches!(opts.stsr_decode.as_str(), "software" | "d3d11va" | "auto") || software_420);
         if use_shim && crate::ffdec::available() {
-            let hw = !software_420 && matches!(opts.stsr_decode.as_str(), "d3d11va" | "auto");
+            // Native 420 goes directly to the Vulkan planner. Avoid the
+            // GPU download and P010 deinterleave unless explicitly requested.
+            let hw = !software_420 && opts.stsr_decode == "d3d11va";
             ensure!(
                 !source.rgb && source.matrix == "709",
                 "native 4:2:0 decode requires a non-RGB bt709 source"
@@ -352,6 +355,7 @@ impl Decoder {
             let start = seek.filter(|s| *s > 0.0).unwrap_or(0.0);
             let lib = crate::ffdec::LibDecoder::open(&std::path::absolute(&opts.input)?, start, hw, threads)
                 .with_context(|| format!("Open in-process {} decoder", if hw { "D3D11VA" } else { "software" }))?;
+            eprintln!("STSR in-process decoder: {}", if hw { "D3D11VA" } else { "software" });
             let yuv_len = source.w * source.h * 3 / 2;
             return Ok(Self {
                 child: None,
@@ -361,7 +365,8 @@ impl Decoder {
                 done: false,
                 errors: None,
                 remaining,
-                p010: hw,
+                p010: hw && !opts.stsr,
+                chroma: if hw && opts.stsr { vec![0; yuv_len / 3] } else { Vec::new() },
             });
         }
         // Native 420 with a D3D11VA hardware decoder: keep frames on GPU,
@@ -396,9 +401,6 @@ impl Decoder {
         }
         if hw420 {
             cmd.args(["-hwaccel_output_format", "d3d11"]);
-        }
-        if shader.is_some() {
-            cmd.args(["-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk"]);
         }
         if let Some(seconds) = seek {
             cmd.args(["-ss", &seconds.to_string()]);
@@ -440,10 +442,10 @@ impl Decoder {
                 "Shader filename contains FFmpeg separators"
             );
             cmd.current_dir(path.parent().context("Missing shader directory")?);
-            vf.push_str(&format!(",hwupload,libplacebo=w={}:h={}:format=yuv444p16le:dithering=none:custom_shader_path='{name}',hwdownload,format=yuv444p16le",source.w*scale,source.h*scale));
+            vf.push_str(&format!(",libplacebo=w={}:h={}:format=yuv444p16le:dithering=none:custom_shader_path='{name}'",source.w*scale,source.h*scale));
         }
-        if opts.lanczos && opts.plain {
-            vf.push_str(",zscale=w=iw*2:h=ih*2:filter=lanczos,format=yuv444p16le");
+        if opts.lanczos && (opts.plain || !cfg!(windows)) {
+            vf.push_str(",libplacebo=w=iw*2:h=ih*2:upscaler=lanczos:format=yuv444p16le:dithering=none");
         }
         if let Some(limit) = remaining {
             cmd.args(["-frames:v", &limit.to_string()]);
@@ -493,6 +495,7 @@ impl Decoder {
             errors,
             remaining,
             p010: false,
+            chroma: Vec::new(),
         })
     }
 
@@ -545,7 +548,14 @@ impl Decoder {
         let ok = if let Some(lib) = self.lib.as_mut() {
             match lib.next_into(frame)? {
                 Some(meta) => {
-                    anyhow::ensure!(meta.p010 == self.p010, "decoder frame format changed");
+                    if meta.p010 && !self.p010 && !self.chroma.is_empty() {
+                        // Vulkan texture graphs consume planar 10-bit codes.
+                        let (y, uv) = frame.split_at_mut(self.yuv_len * 2 / 3);
+                        unpack_p010(y, uv, &mut self.chroma);
+                        uv.copy_from_slice(&self.chroma);
+                    } else {
+                        ensure!(meta.p010 == self.p010, "decoder frame format changed");
+                    }
                     true
                 }
                 None => {
@@ -573,12 +583,6 @@ impl Decoder {
             }
         }
         Ok(ok)
-    }
-
-    /// True when decoded frames are P010 semiplanar (10-bit codes in the high
-    /// bits) instead of planar low-bit yuv420p10le.
-    pub fn p010(&self) -> bool {
-        self.p010
     }
 
     /// Read one frame and transfer the existing buffer to the caller instead
@@ -984,6 +988,67 @@ impl<W: Write> Output<W> {
     }
 }
 
+pub(crate) fn unpack_p010(y: &mut [u16], uv: &[u16], planar: &mut [u16]) {
+    assert_eq!(uv.len(), planar.len());
+    let (u, v) = planar.split_at_mut(uv.len() / 2);
+    #[cfg(target_arch = "x86_64")]
+    let (yi, ci) = if is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw") {
+        unsafe { unpack512(y, uv, u, v) }
+    } else if is_x86_feature_detected!("avx2") {
+        unsafe { unpack256(y, uv, u, v) }
+    } else { (0, 0) };
+    #[cfg(not(target_arch = "x86_64"))]
+    let (yi, ci) = (0, 0);
+    for code in &mut y[yi..] { *code >>= 6; }
+    for ((u, v), pair) in u[ci..].iter_mut().zip(&mut v[ci..]).zip(uv[2*ci..].chunks_exact(2)) {
+        *u = pair[0] >> 6;
+        *v = pair[1] >> 6;
+    }
+}
+
+// Process complete vectors only. Each chroma pair is one 32-bit lane.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn unpack512(y: &mut [u16], uv: &[u16], u: &mut [u16], v: &mut [u16]) -> (usize, usize) {
+    use std::arch::x86_64::*;
+    for block in y.chunks_exact_mut(32) {
+        unsafe {
+            let p = block.as_mut_ptr().cast();
+            _mm512_storeu_si512(p, _mm512_srli_epi16::<6>(_mm512_loadu_si512(p)));
+        }
+    }
+    for ((src, us), vs) in uv.chunks_exact(32).zip(u.chunks_exact_mut(16)).zip(v.chunks_exact_mut(16)) {
+        unsafe {
+            let x = _mm512_srli_epi16::<6>(_mm512_loadu_si512(src.as_ptr().cast()));
+            _mm256_storeu_si256(us.as_mut_ptr().cast(), _mm512_cvtepi32_epi16(x));
+            _mm256_storeu_si256(vs.as_mut_ptr().cast(), _mm512_cvtepi32_epi16(_mm512_srli_epi32::<16>(x)));
+        }
+    }
+    (y.len()/32*32, u.len()/16*16)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn unpack256(y: &mut [u16], uv: &[u16], u: &mut [u16], v: &mut [u16]) -> (usize, usize) {
+    use std::arch::x86_64::*;
+    for block in y.chunks_exact_mut(16) {
+        unsafe {
+            let p = block.as_mut_ptr().cast();
+            _mm256_storeu_si256(p, _mm256_srli_epi16::<6>(_mm256_loadu_si256(p)));
+        }
+    }
+    for ((src, us), vs) in uv.chunks_exact(16).zip(u.chunks_exact_mut(8)).zip(v.chunks_exact_mut(8)) {
+        unsafe {
+            let x = _mm256_srli_epi16::<6>(_mm256_loadu_si256(src.as_ptr().cast()));
+            let pair = _mm256_packus_epi32(_mm256_and_si256(x, _mm256_set1_epi32(1023)), _mm256_srli_epi32::<16>(x));
+            let planes = _mm256_permute4x64_epi64::<0xd8>(pair);
+            _mm_storeu_si128(us.as_mut_ptr().cast(), _mm256_castsi256_si128(planes));
+            _mm_storeu_si128(vs.as_mut_ptr().cast(), _mm256_extracti128_si256::<1>(planes));
+        }
+    }
+    (y.len()/16*16, u.len()/8*8)
+}
+
 fn narrow<const SHIFT: u32>(frame: &[u16], out: &mut [u16]) {
     for (src, dst) in frame.iter().zip(out) {
         *dst = src.saturating_add(1 << (SHIFT - 1)) >> SHIFT;
@@ -1034,6 +1099,32 @@ mod tests {
         pack_y412(&[16, 4095, 2048, 2, 256, 1], &mut packed);
         assert_eq!(packed, [0x8000, 0x100, 0x1000, 0xfff0, 0x20, 0xfff0, 0x10, 0xfff0]);
     }
+    #[test]
+    fn p010_unpack_matches_scalar_for_all_tails() {
+        for n in 1..70 {
+            let src: Vec<_> = (0..n * 4).map(|i| (i * 7631) as u16).collect();
+            let uv = &src[..n * 2];
+            let mut y = src.clone();
+            let mut planes = vec![0; uv.len()];
+            unpack_p010(&mut y, uv, &mut planes);
+            assert!(y.iter().zip(&src).all(|(&x,&v)| x == v >> 6));
+            for i in 0..n {
+                assert_eq!(planes[i], uv[2*i] >> 6);
+                assert_eq!(planes[i+n], uv[2*i+1] >> 6);
+            }
+            #[cfg(target_arch = "x86_64")]
+            if is_x86_feature_detected!("avx2") {
+                let mut other = src.clone();
+                let mut buf = vec![0; uv.len()];
+                let (u, v) = buf.split_at_mut(n);
+                let (yi, ci) = unsafe { unpack256(&mut other, uv, u, v) };
+                assert_eq!(other[..yi], y[..yi]);
+                assert_eq!(u[..ci], planes[..ci]);
+                assert_eq!(v[..ci], planes[n..n+ci]);
+            }
+        }
+    }
+
     #[test]
     fn narrow_rounds_and_saturates() {
         let mut out = [0; 5];
