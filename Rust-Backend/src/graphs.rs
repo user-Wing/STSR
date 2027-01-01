@@ -6,6 +6,7 @@ mod onnx;
 pub use animesr::AnimeSr;
 
 use anyhow::{Context, Result, bail, ensure};
+use crate::vulkan::graph::FramePolicy;
 use half::f16;
 use ort::{
     ep,
@@ -116,6 +117,7 @@ enum Engine {
 
 pub struct Graph {
     engine: Engine,
+    policy: FramePolicy,
     width: usize,
     height: usize,
     patch: [usize; 2],
@@ -228,6 +230,25 @@ fn init_runtime() -> Result<()> {
 
 impl Graph {
     pub fn open_sr(model: &Path, width: usize, height: usize, opt: &crate::Args) -> Result<Self> {
+        if crate::ext(model) == "vksr" {
+            let (gpu, patch, scale, alignment, policy) =
+                crate::vulkan::graph::open(&fs::read(model)?, opt, [width, height])?;
+            ensure!(
+                opt.tile.is_none_or(|t| t == patch[0].max(patch[1])),
+                "Vulkan SR pack has a fixed {}x{} window", patch[0], patch[1]
+            );
+            return Ok(Self {
+                engine: Engine::Native(Box::new(gpu)),
+                policy,
+                width,
+                height,
+                patch,
+                alignment,
+                scale,
+                temporal: false,
+                half: false,
+            });
+        }
         let tile = opt.tile.unwrap_or(128);
         if opt.half()
             && !opt.plain
@@ -241,6 +262,7 @@ impl Graph {
                 Ok(Some((gpu, alignment))) => {
                     return Ok(Self {
                         engine: Engine::Native(Box::new(gpu)),
+                        policy: FramePolicy::Window,
                         width,
                         height,
                         patch: [128, 128],
@@ -357,6 +379,7 @@ impl Graph {
         let session = compile_on(&path, &symbols, cpu, device)?;
         let mut out = Self {
             engine: Engine::Ort(session),
+            policy: FramePolicy::Window,
             width,
             height,
             patch: [pw, ph],
@@ -445,6 +468,49 @@ impl Graph {
         Ok(([1, 3, dims[2] as usize, dims[3] as usize], values))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn encode(&mut self, opt: &crate::Args, src: &crate::video::Source) -> Result<u64> {
+        let grid = self.windows();
+        let Engine::Native(gpu) = &mut self.engine else {
+            bail!("Direct NVENC requires a native Vulkan graph");
+        };
+        crate::vulkan::direct::spatial(gpu, opt, src, self.scale, grid, self.policy)
+    }
+
+    pub(crate) fn grid(&self) -> crate::stsr::tiles::Grid {
+        // A change anywhere can affect every RealCUGAN window through its SE
+        // means. Only whole frames can be reused independently in that case.
+        if self.policy != FramePolicy::Window {
+            return [self.width, self.height].map(|n| (n, vec![(0, 0, n)]));
+        }
+        self.windows()
+    }
+
+    fn windows(&self) -> crate::stsr::tiles::Grid {
+        // 已核对的 SPAN 只有 21 层 3×3 空间卷积，另外的 1×1 不扩大感受野。
+        let border = if matches!(self.engine, Engine::Native(_)) && self.half && self.alignment == 1 {
+            21
+        } else {
+            32
+        };
+        let axis = |size, patch| (patch, tiles(size, patch, self.alignment, border));
+        [axis(self.width, self.patch[0]), axis(self.height, self.patch[1])]
+    }
+
+    pub(crate) fn patch_rgb(&mut self, input: &[u16]) -> Result<Vec<f32>> {
+        if self.policy != FramePolicy::Window {
+            return self.run(&crate::video::to_rgb(input), None, 0.);
+        }
+        let (shape, up) = self.forward(&crate::video::to_rgb(input), None, 0.)?;
+        let [w, h] = self.patch;
+        ensure!(shape == [1, 3, h * self.scale, w * self.scale], "Unexpected output dimensions");
+        Ok(up)
+    }
+
+    pub(crate) fn patch_yuv(&mut self, input: &[u16], output: &mut [u16], depth: u8) -> Result<()> {
+        crate::video::quantize(&self.patch_rgb(input)?, output, depth)
+    }
+
     pub fn run(&mut self, rgb: &[f32], other: Option<&[f32]>, t: f32) -> Result<Vec<f32>> {
         let (w, h) = (self.width, self.height);
         ensure!(
@@ -466,38 +532,24 @@ impl Graph {
             return Ok(result);
         }
         let mut result = vec![0.; 3 * w * h * s * s];
-        // 已核对的 SPAN 只有 21 层 3×3 空间卷积，另外的 1×1 不扩大感受野。
-        let border = if matches!(self.engine, Engine::Native(_)) && self.alignment == 1 {
-            21
-        } else {
-            32
+        let grid = self.windows();
+        let temporal = self.temporal;
+        let policy = self.policy;
+        let extract = |input: &[f32], x, y| extract_tile(input, [w, h], [pw, ph], [x, y], policy, temporal);
+        let mut means = match &mut self.engine {
+            Engine::Native(gpu) if self.policy == FramePolicy::Cugan => Some(
+                crate::vulkan::graph::cugan_means(gpu, &grid, [w, h], |x, y| extract(rgb, x, y))?
+            ),
+            _ => None,
         };
-        let xs = tiles(w, pw, self.alignment, border);
-        let ys = tiles(h, ph, self.alignment, border);
+        let [(_, xs), (_, ys)] = grid;
         for (y, top, end) in ys {
             for &(x, left, right) in &xs {
-                let extract = |input: &[f32]| {
-                    let mut data = vec![0.; 3 * pw * ph];
-                    for c in 0..3 {
-                        for j in 0..ph {
-                            if self.temporal && y + j >= h {
-                                break;
-                            }
-                            let row = (c * h + reflect(y + j, h)) * w;
-                            let dst = (c * ph + j) * pw;
-                            let n = pw.min(w - x);
-                            data[dst..dst + n].copy_from_slice(&input[row + x..row + x + n]);
-                            if !self.temporal {
-                                for i in n..pw {
-                                    data[dst + i] = input[row + reflect(x + i, w)];
-                                }
-                            }
-                        }
-                    }
-                    data
-                };
-                let a = extract(rgb);
-                let b = other.map(extract);
+                if let (Some(stats), Engine::Native(gpu)) = (&mut means, &self.engine) {
+                    stats.set_extent(gpu, w - x, h - y);
+                }
+                let a = extract(rgb, x, y);
+                let b = other.map(|v| extract(v, x, y));
                 let (shape, up) = self.forward(&a, b.as_deref(), t)?;
                 ensure!(shape == expected, "Unexpected output dimensions");
                 for c in 0..3 {
@@ -535,7 +587,33 @@ fn tiles(size: usize, patch: usize, alignment: usize, border: usize) -> Vec<(usi
     pieces
 }
 
-fn reflect(idx: usize, size: usize) -> usize {
+pub(crate) fn extract_tile(
+    input: &[f32], [w, h]: [usize; 2], [pw, ph]: [usize; 2],
+    [x, y]: [usize; 2], policy: FramePolicy, temporal: bool,
+) -> Vec<f32> {
+    let replicate = policy == FramePolicy::Replicate;
+    let edge = |i: usize, n: usize| if replicate { i.min(n-1) } else { reflect(i,n) };
+    let mut data = vec![0.; 3 * pw * ph];
+    for c in 0..3 {
+        for j in 0..ph {
+            if temporal && y + j >= h {
+                break;
+            }
+            let row = (c * h + edge(y + j, h)) * w;
+            let dst = (c * ph + j) * pw;
+            let n = pw.min(w - x);
+            data[dst..dst + n].copy_from_slice(&input[row + x..row + x + n]);
+            if !temporal {
+                for i in n..pw {
+                    data[dst + i] = input[row + edge(x + i, w)];
+                }
+            }
+        }
+    }
+    data
+}
+
+pub(crate) fn reflect(idx: usize, size: usize) -> usize {
     if size == 1 {
         return 0;
     }

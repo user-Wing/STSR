@@ -108,6 +108,8 @@ def joint(a: argparse.Namespace) -> Path | None:
            "--stsr-report", str(report)]
     if a.parity:
         cmd.append("--stsr-rife-parity")
+    if a.inter:
+        cmd.append("--stsr-rife-inter")
     if a.cross_window:
         cmd.append("--stsr-cross-window")
     extra: dict[str, str] = {
@@ -150,19 +152,23 @@ def score(a: argparse.Namespace) -> dict:
     v = json.loads(vmaf_path.read_text(encoding="utf-8"))
     frames = p["frames"]
     vm = v["frame_metrics"]
+    def report_db(value):
+        return "+inf" if math.isinf(value) else round(value, 4)
+
     parts = {}
     for name, selector in (("all", lambda i: True), ("orig_even", lambda i: i % 2 == 0),
                            ("inserted_odd", lambda i: i % 2 == 1)):
         idx = [i for i in range(a.frames) if selector(i)]
         mse = sum(frames[i]["mse"] for i in idx) / max(len(idx), 1)
         # psnr_gpu's mse is sample-weighted full-range 10-bit MSE.
-        overall = 10.0 * math.log10((1023.0 ** 2) / mse) if mse > 0 else 120.0
+        overall = 10.0 * math.log10((1023.0 ** 2) / mse) if mse > 0 else math.inf
+        ps = [float(frames[i]["psnr_db"]) if frames[i]["mse"] else math.inf for i in idx]
         vals = [vm[i]["vmaf"] for i in idx]
         parts[name] = {
             "frames": len(idx),
-            "psnr_overall_db": round(overall, 4),
-            "psnr_mean_frame_db": round(sum(frames[i]["psnr_db"] for i in idx) / max(len(idx), 1), 4),
-            "psnr_min_frame_db": round(min(frames[i]["psnr_db"] for i in idx), 4),
+            "psnr_overall_db": report_db(overall),
+            "psnr_mean_frame_db": report_db(sum(ps) / len(ps)),
+            "psnr_min_frame_db": report_db(min(ps)),
             "vmaf_mean": round(sum(vals) / max(len(vals), 1), 4),
             "vmaf_harmonic": round(len(vals) / sum(1.0 / max(x, 1e-9) for x in vals), 4) if vals else 0.0,
             "vmaf_min": round(min(vals), 4) if vals else 0.0,
@@ -207,6 +213,7 @@ def main() -> int:
     j.add_argument("--first-window", type=int, default=16)
     j.add_argument("--parity", action="store_true", default=True)
     j.add_argument("--no-parity", dest="parity", action="store_false")
+    j.add_argument("--inter", action="store_true")
     j.add_argument("--cross-window", action="store_true", default=True)
     j.add_argument("--pipe-depth", type=int, default=1)
     j.add_argument("--plan-workers", type=int, default=8)

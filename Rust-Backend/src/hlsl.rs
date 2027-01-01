@@ -7,7 +7,7 @@ use windows::{
         Direct3D11::*,
         Dxgi::Common::*,
     },
-    core::{PCSTR, s},
+    core::{Interface, PCSTR, s},
 };
 
 const TRIANGLE: &str = "
@@ -301,6 +301,24 @@ fn reach_rect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires D3D11 hardware"]
+    fn p010_many_tall_rectangles_match_full_readback() -> Result<()> {
+        let renderer = Renderer::lanczos(64, 32, 10)?;
+        let mut input = vec![32768; 64 * 32 * 3];
+        for (i, v) in input[..64 * 32].iter_mut().enumerate() {
+            *v = 4096 + (i % 64) as u16 * 800;
+        }
+        let mut full = vec![0; 128 * 64 * 3];
+        renderer.render_p010_rects(&input, &mut full, 128, 64, &[[0, 0, 128, 64]])?;
+        assert_ne!(full[3], full[253]);
+        let mut split = vec![0; full.len()];
+        let stripes = [[0, 0, 32, 64], [32, 0, 32, 64], [64, 0, 32, 64], [96, 0, 32, 64]];
+        renderer.read_p010_rects(&mut split, 128, 64, &stripes)?;
+        assert!(full == split);
+        Ok(())
+    }
 
     #[test]
     fn reach_matches_load_and_bilinear_conventions() {
@@ -746,6 +764,14 @@ impl Renderer {
             )?;
         }
         let (device, ctx) = (d.context("D3D11 device")?, c.context("D3D11 context")?);
+        if std::env::var_os("STSR_GPU_PLAN_TRACE").is_some()
+            && let Ok(dxgi) = device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>()
+            && let Ok(adapter) = unsafe { dxgi.GetAdapter() }
+            && let Ok(desc) = unsafe { adapter.GetDesc() }
+        {
+            let name = String::from_utf16_lossy(&desc.Description);
+            eprintln!("STSR D3D11 shader adapter: {}", name.trim_end_matches('\0'));
+        }
         unsafe {
             let mut vs = None;
             device.CreateVertexShader(&compile(TRIANGLE, s!("vs_5_0"))?, None, Some(&mut vs))?;
@@ -1062,7 +1088,7 @@ impl Renderer {
                 .map(|_| texture(&device, size, fmt, true))
                 .collect::<Result<_>>()?,
             readback: if planar.is_some() {
-                Some(texture(&device, [size[0], size[1] * 2], fmt, true)?)
+                Some(texture(&device, size, fmt, true)?)
             } else {
                 None
             },
@@ -1435,38 +1461,6 @@ impl Renderer {
         Ok((calls, pixels))
     }
 
-    /// Greedy grouping of rectangles into readback-staging-height batches.
-    /// Both copy and extract phases derive the identical layout from `rects`.
-    fn readback_layout(
-        rects: &[[u32; 4]],
-        capacity: u32,
-    ) -> Result<Vec<(usize, usize, Vec<[u32; 3]>)>> {
-        let mut batches = Vec::new();
-        let mut begin = 0usize;
-        while begin < rects.len() {
-            let mut rows: Vec<[u32; 3]> = Vec::new();
-            let mut next_row = 0u32;
-            let mut end = begin;
-            while end < rects.len() {
-                let h = rects[end][3];
-                if next_row + 3 * h > capacity {
-                    break;
-                }
-                let mut starts = [0u32; 3];
-                for slot in starts.iter_mut() {
-                    *slot = next_row;
-                    next_row += h;
-                }
-                rows.push(starts);
-                end += 1;
-            }
-            ensure!(end > begin, "P010 rectangle exceeds readback staging height");
-            batches.push((begin, end, rows));
-            begin = end;
-        }
-        Ok(batches)
-    }
-
     /// Copy the requested Y/U/V rows of the planar result into the readback
     /// staging texture without mapping it yet. Call `extract_p010_rows` later;
     /// this lets a second renderer queue another frame before the Map blocks.
@@ -1486,33 +1480,23 @@ impl Renderer {
                 "P010 rectangle must be even-aligned and inside the frame"
             );
         }
-        let batches = Self::readback_layout(rects, oh * 6)?;
+        // Keep the original coordinates in staging. With packed rows a
+        // later batch could overwrite an earlier batch before the first Map.
         unsafe {
-            for (begin, end, rows) in &batches {
-                for k in *begin..*end {
-                    let r = rects[k];
-                    let starts = rows[k - begin];
-                    for plane in 0..3u32 {
-                        let source_y = plane * oh + r[1];
-                        let bx = D3D11_BOX {
-                            left: r[0],
-                            top: source_y,
-                            front: 0,
-                            right: r[0] + r[2],
-                            bottom: source_y + r[3],
-                            back: 1,
-                        };
-                        self.ctx.CopySubresourceRegion(
-                            tex,
-                            0,
-                            0,
-                            starts[plane as usize],
-                            0,
-                            &self.textures[self.result].tex,
-                            0,
-                            Some(&bx),
-                        );
-                    }
+            for &[x, y, w, h] in rects {
+                for plane in 0..3 {
+                    let top = plane * oh + y;
+                    let bx = D3D11_BOX {
+                        left: x,
+                        top,
+                        front: 0,
+                        right: x + w,
+                        bottom: top + h,
+                        back: 1,
+                    };
+                    self.ctx.CopySubresourceRegion(
+                        tex, 0, x, top, 0, &self.textures[self.result].tex, 0, Some(&bx),
+                    );
                 }
             }
             // Submit this device's queued convert/draw/copy commands now so
@@ -1523,10 +1507,8 @@ impl Renderer {
         Ok(())
     }
 
-    /// Map the staging texture prepared by `copy_p010_rows` (batch by batch)
-    /// and write the P010 rectangles into `dst`. Chroma uses a 2x2 box average
-    /// of the 4:4:4 planar result; luma is copied with four packed u16 lanes
-    /// shifted by 6 at a time (values are already clamped to 10 bits).
+    /// Map once per frame. The requested rectangles may overlap after
+    /// greedy merging, so give all destination rows a single writer.
     pub fn extract_p010_rows(
         &self,
         dst: &mut [u8],
@@ -1540,107 +1522,56 @@ impl Renderer {
             self.textures[self.result].size == [out_w as u32, out_h as u32 * 3],
             "Planar result shape mismatch"
         );
+        ensure!(
+            rects.iter().all(|&[x, y, w, h]|
+                (x | y | w | h) % 2 == 0 && x as usize + w as usize <= out_w
+                    && y as usize + h as usize <= out_h),
+            "Invalid P010 readback rectangle"
+        );
         let tex = self
             .readback
             .as_ref()
             .context("Missing planar readback staging")?;
-        let batches = Self::readback_layout(rects, out_h as u32 * 6)?;
-        for (begin, end, rows) in &batches {
-            let t_batch = std::time::Instant::now();
-            unsafe {
-                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                self.ctx.Map(tex, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-                let t_extract = std::time::Instant::now();
-                let mut p = self.prof.get();
-                p[3] += (t_extract - t_batch).as_nanos() as u64;
-                let base_addr = mapped.pData as usize;
-                let pitch = mapped.RowPitch as usize;
-                let dst_addr = dst.as_mut_ptr() as usize;
-                let nrect = *end - *begin;
-                let workers = std::thread::available_parallelism()
-                    .map(|v| v.get())
-                    .unwrap_or(4)
-                    .clamp(1, 4)
-                    .min(nrect.max(1));
-                let batch_rects = &rects[*begin..*end];
-                let rows_ref: &[[u32; 3]] = rows;
-                // Rectangles in a plan are disjoint, so each worker owns a
-                // disjoint set of destination P010 pixels.
-                std::thread::scope(|scope| {
-                    for tid in 0..workers {
-                        let lo = tid * nrect / workers;
-                        let hi = (tid + 1) * nrect / workers;
-                        if lo >= hi {
-                            continue;
-                        }
-                        let my_rects = &batch_rects[lo..hi];
-                        let my_rows = &rows_ref[lo..hi];
-                        scope.spawn(move || {
-                            let base = base_addr as *const u8;
-                            let row_u16 =
-                                |row: usize| -> *const u16 { base.add(row * pitch).cast::<u16>() };
-                            let dst_u16 = dst_addr as *mut u16;
-                            let dst_u32 = dst_addr as *mut u32;
-                            let luma_words = out_w * out_h;
-                            let cw = out_w / 2;
-                            for (r, starts) in my_rects.iter().zip(my_rows) {
-                                let (ox, oy, rw, rh) = (
-                                    r[0] as usize,
-                                    r[1] as usize,
-                                    r[2] as usize,
-                                    r[3] as usize,
-                                );
-                                for i in 0..rh {
-                                    let src =
-                                        slice::from_raw_parts(row_u16(starts[0] as usize + i), rw);
-                                    let drow = slice::from_raw_parts_mut(
-                                        dst_u16.add((oy + i) * out_w + ox),
-                                        rw,
-                                    );
-                                    let mut k = 0usize;
-                                    while k + 4 <= rw {
-                                        let s =
-                                            (src.as_ptr().add(k) as *const u64).read_unaligned();
-                                        (drow.as_mut_ptr().add(k) as *mut u64)
-                                            .write_unaligned(s.wrapping_shl(6));
-                                        k += 4;
-                                    }
-                                    while k < rw {
-                                        drow[k] = src[k] << 6;
-                                        k += 1;
-                                    }
-                                }
-                                for cy in 0..rh / 2 {
-                                    let u0 = row_u16(starts[1] as usize + 2 * cy);
-                                    let u1 = row_u16(starts[1] as usize + 2 * cy + 1);
-                                    let v0 = row_u16(starts[2] as usize + 2 * cy);
-                                    let v1 = row_u16(starts[2] as usize + 2 * cy + 1);
-                                    for cx in 0..rw / 2 {
-                                        let (x0, x1) = (2 * cx, 2 * cx + 1);
-                                        let avg = |a: *const u16, b: *const u16| -> u32 {
-                                            (*a.add(x0) as u32
-                                                + *a.add(x1) as u32
-                                                + *b.add(x0) as u32
-                                                + *b.add(x1) as u32
-                                                + 2)
-                                                / 4
-                                        };
-                                        let u = avg(u0, u1);
-                                        let v = avg(v0, v1);
-                                        *dst_u32.add(
-                                            luma_words / 2 + (oy / 2 + cy) * cw + (ox / 2 + cx),
-                                        ) = (u << 6) | ((v << 6) << 16);
-                                    }
-                                }
-                            }
-                        });
+        let words = bytemuck::try_cast_slice_mut::<u8, u16>(dst)
+            .map_err(|_| anyhow::anyhow!("Unaligned P010 output"))?;
+        let (luma, chroma) = words.split_at_mut(out_w * out_h);
+        let mut p = self.prof.get();
+        let start = std::time::Instant::now();
+        unsafe {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.ctx.Map(tex, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let extract = std::time::Instant::now();
+            p[3] += (extract - start).as_nanos() as u64;
+            for &[x, y, w, h] in rects {
+                let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+                let row = |i: usize| {
+                    let addr = mapped.pData.cast::<u8>().add(i * mapped.RowPitch as usize);
+                    slice::from_raw_parts(addr.cast::<u16>().add(x), w)
+                };
+                for i in y..y + h {
+                    let offset = i * out_w + x;
+                    for (d, s) in luma[offset..offset + w].iter_mut().zip(row(i)) {
+                        *d = s << 6;
                     }
-                });
-                self.ctx.Unmap(tex, 0);
-                p[4] += t_extract.elapsed().as_nanos() as u64;
-                self.prof.set(p);
+                }
+                for i in (y..y + h).step_by(2) {
+                    let offset = (i / 2) * out_w + x;
+                    let (u0, u1) = (row(out_h + i), row(out_h + i + 1));
+                    let (v0, v1) = (row(2 * out_h + i), row(2 * out_h + i + 1));
+                    for (k, uv) in chroma[offset..offset + w].chunks_exact_mut(2).enumerate() {
+                        let j = 2 * k;
+                        let avg = |a: &[u16], b: &[u16]| {
+                            ((a[j] + a[j + 1] + b[j] + b[j + 1] + 2) / 4) << 6
+                        };
+                        uv[0] = avg(u0, u1);
+                        uv[1] = avg(v0, v1);
+                    }
+                }
             }
+            self.ctx.Unmap(tex, 0);
+            p[4] += extract.elapsed().as_nanos() as u64;
         }
+        self.prof.set(p);
         Ok(())
     }
 

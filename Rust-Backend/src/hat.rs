@@ -2,26 +2,7 @@
 //! 文件摘要固定了算子顺序、常量和所有张量。其它图仍由图执行器负责。
 use super::*;
 use half::f16;
-use prost::Message;
 use std::collections::HashMap;
-
-#[derive(Message)]
-struct Model {
-    #[prost(message, required, tag = "7")]
-    graph: Graph,
-}
-#[derive(Message)]
-struct Graph {
-    #[prost(message, repeated, tag = "5")]
-    tensors: Vec<Tensor>,
-}
-#[derive(Message)]
-struct Tensor {
-    #[prost(string, tag = "8")]
-    name: String,
-    #[prost(bytes = "vec", tag = "9")]
-    raw: Vec<u8>,
-}
 
 #[derive(Clone, Copy)]
 enum Kernel {
@@ -112,7 +93,7 @@ impl Plan {
     fn parse(data: &[u8], span: bool) -> Result<Self> {
         let mut named = HashMap::new();
         let mut linear = Vec::new();
-        for t in Model::decode(data)?.graph.tensors {
+        for t in crate::sr_pack::tensors(data)? {
             let values: Vec<_> = t
                 .raw
                 .as_chunks::<4>()

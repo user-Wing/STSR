@@ -1,0 +1,342 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+#if defined(PROJECT) || defined(SHUFFLE) || defined(LINEAR) || defined(VAE) || defined(FP8)
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#endif
+
+// Channel-last scratch is transient. The public graph ABI remains FP32 NCHW.
+layout(binding=0,std430) buffer Features { float data[]; };
+layout(binding=1,std430) readonly buffer Constants { float coeff[]; };
+layout(binding=2,std430) buffer Scratch { float16_t x[]; };
+layout(binding=3,std430) readonly buffer Params { int args[]; };
+layout(binding=4,std430) readonly buffer Weights { float16_t w[]; };
+layout(binding=4,std430) readonly buffer Bias { float bias[]; };
+#ifdef LINEAR
+layout(push_constant) uniform Push { int k; int n; int groupOffset; int src; int filterBase; int dst; };
+#else
+layout(push_constant) uniform Push { int start; int baseWeight; int groupOffset; };
+#endif
+#define P(i) args[start+(i)]
+
+#ifdef PACK
+// Transpose a 16x16 panel while inserting zero padding.
+layout(local_size_x=16,local_size_y=16) in;
+shared float tile[16][17];
+void main() {
+    if (P(0)==41) {
+        int block=int(gl_WorkGroupID.x+gl_NumWorkGroups.x*gl_WorkGroupID.y);
+        int l=int(gl_LocalInvocationIndex), i=block*256+l;
+        if(i>=((P(6)+63)&~63)*P(8)) return;
+        int src=i;
+        if(P(27)!=0) {
+            int width=P(8)/16;
+            src=(block/width*16+l/16)*P(8)+block%width*16+l%16;
+        }
+        float v=0.;
+        if(src<P(6)*P(8)) {
+            // Shared-bank token indices were gathered after QKV. Gather
+            // complete rows here without changing the dot product order.
+            if(P(26)==23)
+                src=int(coeff[P(25)+src/P(8)])*P(8)+src%P(8);
+            v=data[P(3)+src];
+            if(P(26)==31) v=(v/(1.+exp(-v)))*data[P(25)+src];
+        }
+        x[P(31)+i]=float16_t(v);
+        return;
+    }
+    int a=int(gl_LocalInvocationID.x), b=int(gl_LocalInvocationID.y);
+    int batch=int(gl_WorkGroupID.z), c=int(gl_WorkGroupID.y)*16;
+    int i=int(gl_WorkGroupID.x)*16;
+    int pad=P(22), width=P(10), height=P(11), channels=P(25);
+    int pitch=width+2*pad, plane=pitch*(height+2*P(23)), size=plane*P(12);
+    int z=(i+a)/plane, u=(i+a)%pitch-pad, v=(i+a)%plane/pitch-P(23);
+    float value=0.;
+    if (c+b<channels && z<P(12) && uint(u)<uint(width) && uint(v)<uint(height))
+        value=data[P(4)+(((batch*channels+c+b)*P(12)+z)*height+v)*width+u];
+    // Clear the one-texel border of the second panel while packing the first.
+    if(P(3)==4 && (i+b)<size && (uint((i+b)%pitch-1)>=uint(width) ||
+                               uint((i+b)/pitch-1)>=uint(height)))
+        x[P(2)+(batch*size+i+b)*64+c+a]=float16_t(0.);
+    tile[b][a]=value;
+    barrier();
+    if(i+b<size) {
+        int dst=P(27)==16 ? c*size+(i+b)*16+a : (batch*size+i+b)*((channels+15)&~15)+c+a;
+        x[P(30)+dst]=float16_t(tile[a][b]);
+    }
+}
+#else
+layout(local_size_x=32) in;
+#define MA coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseA>
+#define MB coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseB>
+#define MD coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+#ifdef FP8
+// Only one 16x64 panel is expanded per subgroup. A half with the
+// mantissa shifted up by seven bits equals the E4M3FN value / 256.
+layout(binding=2,std430) readonly buffer Quantized { uint qwords[]; };
+shared uint expanded[512];
+shared float values[16*64];
+uint halves(uint q) {
+    return ((q&0x007f007fu)<<7)|((q&0x00800080u)<<8);
+}
+void main() {
+    int lane=int(gl_LocalInvocationIndex);
+    int row=(int(gl_WorkGroupID.x)+groupOffset)*64, col=int(gl_WorkGroupID.y)*64;
+    int k=P(8), n=P(7);
+    MD acc[4][4];
+    [[unroll]] for(int r=0;r<4;r++)
+        [[unroll]] for(int j=0;j<4;j++) acc[r][j]=MD(0.);
+    for(int i=0;i<k;i+=16) {
+        MA a[4];
+        [[unroll]] for(int r=0;r<4;r++)
+            coopMatLoad(a[r],x,P(31)+(row+16*r)*k+16*i,16,gl_CooperativeMatrixLayoutRowMajor);
+        [[unroll]] for(int j=0;j<8;j++) {
+            int index=lane+32*j;
+            uint v=qwords[P(30)+(col+16*(j/2))*k/4+4*i+index%64];
+            expanded[2*index]=halves(v);
+            expanded[2*index+1]=halves(v>>8);
+        }
+        barrier();
+        [[unroll]] for(int j=0;j<4;j++) {
+            MB b;
+            coopMatLoad(b,expanded,128*j,8,gl_CooperativeMatrixLayoutColumnMajor);
+            [[unroll]] for(int r=0;r<4;r++)
+                acc[r][j]=coopMatMulAdd(a[r],b,acc[r][j]);
+        }
+        barrier();
+    }
+    // Scale in FP32 before adding bias. Never store padded text rows.
+    [[unroll]] for(int r=0;r<4;r++) {
+        [[unroll]] for(int j=0;j<4;j++)
+            coopMatStore(acc[r][j],values,16*j,64,gl_CooperativeMatrixLayoutRowMajor);
+        barrier();
+        for(int i=lane;i<16*64;i+=32) {
+            int y=row+16*r+i/64, c=col+i%64;
+            if(y<P(6)) {
+                float s=uintBitsToFloat(qwords[P(30)+n*k/4+c])*256.;
+                float add=P(5)==(-2147483647-1) ? 0. : coeff[baseWeight+(~P(5))+c];
+                data[P(2)+y*n+c]=values[i]*s+add;
+            }
+        }
+        barrier();
+    }
+}
+#elif defined(LINEAR)
+// The large, bias-free video projections use full panels only.
+void main() {
+    int row=(int(gl_WorkGroupID.x)+groupOffset)*64, col=int(gl_WorkGroupID.y)*64;
+    MD acc[4][4];
+    [[unroll]] for(int r=0;r<4;r++)
+        [[unroll]] for(int j=0;j<4;j++) acc[r][j]=MD(0.);
+    for(int i=0;i<k;i+=16) {
+        MA a[4];
+        [[unroll]] for(int r=0;r<4;r++)
+            coopMatLoad(a[r],x,src+(row+16*r)*k+16*i,16,gl_CooperativeMatrixLayoutRowMajor);
+        [[unroll]] for(int j=0;j<4;j++) {
+            MB b;
+            coopMatLoad(b,x,filterBase+(col+16*j)*k+16*i,16,gl_CooperativeMatrixLayoutColumnMajor);
+            [[unroll]] for(int r=0;r<4;r++)
+                acc[r][j]=coopMatMulAdd(a[r],b,acc[r][j]);
+        }
+    }
+    [[unroll]] for(int r=0;r<4;r++)
+        [[unroll]] for(int j=0;j<4;j++)
+            coopMatStore(acc[r][j],data,dst+(row+16*r)*n+col+16*j,n,gl_CooperativeMatrixLayoutRowMajor);
+}
+#elif defined(VAE)
+// Consecutive pixels within each 16-channel plane stay contiguous even
+// when the kernel samples an unaligned column next to the padded border.
+void main() {
+    int m=P(7), n=P(6), k=P(25), width=P(13), pad=P(22);
+    int block=int(gl_WorkGroupID.x)+groupOffset+int(gl_WorkGroupID.y)*(m/64);
+    int row=block/(n/64)*64, col=block%(n/64)*64;
+    int pitch=P(10)+2*pad, size=pitch*(P(11)+2*pad), base[4], dx=P(19)*16;
+    MD acc[4][4];
+    [[unroll]] for(int r=0;r<4;r++) {
+        int i=row+r*16;
+        base[r]=P(30)+(i/width*pitch+i%width)*dx;
+    }
+    [[unroll]] for(int j=0;j<4;j++) {
+        coopMatLoad(acc[0][j],bias,P(29)+col+j*16,n,gl_CooperativeMatrixLayoutRowMajor);
+        [[unroll]] for(int r=1;r<4;r++) acc[r][j]=acc[0][j];
+    }
+    for(int t=0;t<P(16)*P(17);t++) {
+        int offset=(t/P(16)*pitch+t%P(16))*16;
+        for(int s=0;s<k;s+=32) {
+            [[unroll]] for(int h=0;h<2;h++) {
+                int i=s+16*h;
+                MA a[4];
+                [[unroll]] for(int r=0;r<4;r++)
+                    coopMatLoad(a[r],x,base[r]+offset+size*i,dx,gl_CooperativeMatrixLayoutRowMajor);
+                [[unroll]] for(int j=0;j<4;j++) {
+                    MB b;
+                    coopMatLoad(b,w,P(28)+(t*k+i)*n+(col+16*j)*16,16,gl_CooperativeMatrixLayoutColumnMajor);
+                    [[unroll]] for(int r=0;r<4;r++)
+                        acc[r][j]=coopMatMulAdd(a[r],b,acc[r][j]);
+                }
+            }
+        }
+    }
+    [[unroll]] for(int r=0;r<4;r++)
+        [[unroll]] for(int j=0;j<4;j++) {
+            int q=(col+16*j)*m+row+16*r;
+            if(P(3)==3) {
+                MD residual;
+                coopMatLoad(residual,data,P(5)+q,m,gl_CooperativeMatrixLayoutColumnMajor);
+                acc[r][j]+=residual;
+            }
+            coopMatStore(acc[r][j],data,P(2)+q,m,gl_CooperativeMatrixLayoutColumnMajor);
+        }
+}
+#elif defined(SHUFFLE)
+// Transposed 4x4 convolution. A subgroup builds a 16-pixel strip of one
+// output parity. Exactly four filter taps contribute to each strip.
+shared float strip[64*16];
+void main() {
+    int batch=int(gl_WorkGroupID.z), ox=batch%2, oy=batch/2%2;
+    batch/=4;
+    int oc=int(gl_WorkGroupID.y)*64;
+    int p=(int(gl_WorkGroupID.x)+groupOffset)*16;
+    int channels=P(25), outputs=P(31), pitch=P(10)+2;
+    int col=p%P(10), row=p/P(10);
+    int base=(batch*(P(11)+2)+row+1+oy)*pitch+col+1+ox;
+    MD acc[4];
+    [[unroll]] for(int j=0;j<4;j++)
+        coopMatLoad(acc[j],bias,P(29)+oc+16*j,outputs,gl_CooperativeMatrixLayoutRowMajor);
+    for(int t=0;t<4;t++) {
+        int offset=(base-t/2*pitch-t%2)*channels;
+        int tap=t/2*8+t%2*2+5-4*oy-ox;
+        for(int i=0;i<channels;i+=16) {
+            MA a;
+            coopMatLoad(a,x,offset+i,channels,gl_CooperativeMatrixLayoutRowMajor);
+            [[unroll]] for(int j=0;j<4;j++) {
+                MB b;
+                coopMatLoad(b,w,P(28)+(tap*channels+i)*outputs+oc+16*j,outputs,
+                            gl_CooperativeMatrixLayoutRowMajor);
+                acc[j]=coopMatMulAdd(a,b,acc[j]);
+            }
+        }
+    }
+    [[unroll]] for(int j=0;j<4;j++)
+        coopMatStore(acc[j],strip,j*256,16,gl_CooperativeMatrixLayoutColumnMajor);
+    barrier();
+    int startPx=(2*row+oy)*P(13)+2*col+ox;
+    for(int i=int(gl_LocalInvocationIndex);i<1024;i+=32)
+        data[P(2)+(batch*P(6)+oc+i/16)*P(7)+startPx+(i%16)*2]=strip[i];
+}
+#else
+// Linked SeedVR2 matrices are K-contiguous (column-major B). Embedded
+// projections are row-major. Adjacent workgroups reuse the same B panel.
+shared float panel[16*64];
+void linear() {
+    int row=(int(gl_WorkGroupID.x)+groupOffset)*64, col=int(gl_WorkGroupID.y)*64;
+    int k=P(8), stride=P(27)==0 ? k : 16;
+    MD acc[4][4];
+    [[unroll]] for(int r=0;r<4;r++)
+        [[unroll]] for(int j=0;j<4;j++) acc[r][j]=MD(0.);
+    for(int i=0;i<k;i+=16) {
+        MA a[4];
+        [[unroll]] for(int r=0;r<4;r++)
+            coopMatLoad(a[r],x,P(31)+(row+16*r)*k+(P(27)==0 ? i : 16*i),stride,gl_CooperativeMatrixLayoutRowMajor);
+        [[unroll]] for(int j=0;j<4;j++) {
+            MB b;
+            if(P(27)==0)
+                coopMatLoad(b,w,P(28)+i*P(7)+col+16*j,P(7),gl_CooperativeMatrixLayoutRowMajor);
+            else
+                coopMatLoad(b,x,P(30)*2+(col+16*j)*k+16*i,16,gl_CooperativeMatrixLayoutColumnMajor);
+            [[unroll]] for(int r=0;r<4;r++)
+                acc[r][j]=coopMatMulAdd(a[r],b,acc[r][j]);
+        }
+    }
+    // Apply the bias after the last product, as in the FP32 reference.
+    int lane=int(gl_LocalInvocationIndex);
+    if(P(5)!=(-2147483647-1)) {
+        for(int i=lane;i<1024;i+=32) panel[i]=coeff[baseWeight+(~P(5))+col+i%64];
+        barrier();
+        [[unroll]] for(int j=0;j<4;j++) {
+            MD v;
+            coopMatLoad(v,panel,16*j,64,gl_CooperativeMatrixLayoutRowMajor);
+            [[unroll]] for(int r=0;r<4;r++) acc[r][j]+=v;
+        }
+        barrier();
+    }
+    // SeedVR2 text has 58 rows. The padded rows are private to PACK.
+    [[unroll]] for(int r=0;r<4;r++) {
+        int y=row+16*r;
+        if(y+16<=P(6)) {
+            [[unroll]] for(int j=0;j<4;j++)
+                coopMatStore(acc[r][j],data,P(2)+y*P(7)+col+16*j,
+                             P(7),gl_CooperativeMatrixLayoutRowMajor);
+        } else if(y<P(6)) {
+            [[unroll]] for(int j=0;j<4;j++)
+                coopMatStore(acc[r][j],panel,16*j,64,gl_CooperativeMatrixLayoutRowMajor);
+            barrier();
+            for(int i=lane;i<(P(6)-y)*64;i+=32)
+                data[P(2)+(y+i/64)*P(7)+col+i%64]=panel[i];
+        }
+    }
+}
+void main() {
+    if (P(0)==41) { linear(); return; }
+    int batch=int(gl_WorkGroupID.z), oc=int(gl_WorkGroupID.y)*64;
+    int p=(int(gl_WorkGroupID.x)+groupOffset)*32;
+    int channels=(P(25)+15)&~15, pitch=P(10)+P(22)*2, size=pitch*(P(11)+P(23)*2);
+    int base[2];
+    [[unroll]] for(int r=0;r<2;r++) {
+        int q=p+16*r;
+        base[r]=(batch*P(12)+q/P(13)/P(14))*size+(q/P(13)%P(14))*pitch+q%P(13);
+    }
+    int outputs=P(31), taps=P(16)*P(17)*P(18);
+    MD acc[2][4];
+    [[unroll]] for(int j=0;j<4;j++) {
+        coopMatLoad(acc[0][j],bias,P(29)+oc+16*j,outputs,gl_CooperativeMatrixLayoutRowMajor);
+        acc[1][j]=acc[0][j];
+    }
+    for(int t=0;t<taps;t++) {
+        int offset=P(30)+(t/P(16)/P(17)*size+(t/P(16)%P(17))*pitch+t%P(16))*channels;
+        for(int i=0;i<channels;i+=16) {
+            MA a[2];
+            [[unroll]] for(int r=0;r<2;r++) {
+                coopMatLoad(a[r],x,offset+base[r]*channels+i,channels,gl_CooperativeMatrixLayoutRowMajor);
+            }
+            [[unroll]] for(int j=0;j<4;j++) {
+                MB b;
+                coopMatLoad(b,w,P(28)+(t*channels+i)*outputs+oc+16*j,outputs,
+                            gl_CooperativeMatrixLayoutRowMajor);
+                [[unroll]] for(int r=0;r<2;r++)
+                    acc[r][j]=coopMatMulAdd(a[r],b,acc[r][j]);
+            }
+        }
+    }
+    [[unroll]] for(int j=0;j<4;j++) {
+        if(oc+16*j<P(6)) {
+            [[unroll]] for(int r=0;r<2;r++) {
+                int q=(batch*P(6)+oc+16*j)*P(7)+p+16*r;
+                MD value=acc[r][j];
+                if(P(3)==4) {
+                    for(int i=0;i<value.length();i++)
+                        if(value[i]<0.) value[i]=0.;
+                    coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator> dst =
+                       coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>(value);
+                    coopMatStore(dst,x,P(2)+(base[r]+pitch+1)*64+16*j,64,
+                                 gl_CooperativeMatrixLayoutRowMajor);
+                    continue;
+                }
+                if(P(3)==3) {
+                    MD residual;
+                    coopMatLoad(residual,data,P(5)+q,P(7),gl_CooperativeMatrixLayoutColumnMajor);
+                    value+=residual;
+                } else if(P(3)==1 || P(3)==2) {
+                    float slope=P(3)==1 ? 0. : intBitsToFloat(P(5));
+                    for(int i=0;i<value.length();i++)
+                        if(value[i]<0.) value[i]*=slope;
+                }
+                coopMatStore(value,data,P(2)+q,P(7),gl_CooperativeMatrixLayoutColumnMajor);
+            }
+        }
+    }
+}
+#endif
+#endif

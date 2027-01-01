@@ -22,6 +22,26 @@ pub fn key(model: &Path) -> Result<PathBuf> {
     Ok(dir.join(format!("{:x}", hash.finalize())))
 }
 
+const KNOWN_COMPACT: [&str; 13] = [
+    "ef14c396c590246e928578b70223248cd292e68cb6dac180f9fb9ca6b9b53fea",
+    "2b9ab1ca55ad91f6b838ecff83860943bcd50253223317beedb177610bbf3ff6",
+    "da7f0fd8bfd0c9741bf48ae17175da000e34ac5838ae01a160f434139c83c2cc",
+    "3a59402862e6f8a1c32a9f8c2a63e4bf65b80b8b5a38252fac7969ad664246a7",
+    "350675b2b02d9fc53713093bce0d672a533a5f3d61deaaae92429008c5e5b947",
+    "79825495a51fea9d5b66c10af3dd254814192d9566875844ecc9d0b5c191db42",
+    "43af4f01d234393a1dc9c9377489d5cc7f83cca0e6ba36b3cdf2b5ba4fa93289",
+    "917660a6db95ae9e63420c6d6cb0511be6d5657430b4850abdcdfff8e14d94f6",
+    "4518026cd53e088d7084ef45b634bf489cef0a65d32d0f8bb5b66b67e5ece360",
+    "003ab209947abd5c61497a4a3444065268656526b80216b75f70e8e4c015fdbf",
+    "40f678338010ff2ebafdf60f8317fd918991ee0f5dc3a389cbf22bb52daa35b8",
+    "53b909425e2d1872cda04fb10a2773ccfe91a2f049773cab6db861fa0d3817ab",
+    "5b39891e7e1493e31a2128fd9470028d0b43db74020c0bb922012a073594adc1",
+];
+
+pub(crate) fn verified(data: &[u8]) -> bool {
+    KNOWN_COMPACT.contains(&format!("{:x}", Sha256::digest(data)).as_str())
+}
+
 pub struct Weights {
     pub layers: usize,
     pub channels: usize,
@@ -115,18 +135,57 @@ fn spans(size: usize, tile: usize, halo: usize) -> Vec<(usize, usize, usize)> {
 
 impl Network {
     pub fn open(path: &Path, width: usize, height: usize, opts: &crate::Args) -> Result<Self> {
-        let w = Weights::parse(&fs::read(path)?, opts.scale)?;
+        Self::from_pack(&fs::read(path)?, width, height, opts)
+    }
+
+    pub(crate) fn from_pack(
+        data: &[u8],
+        width: usize,
+        height: usize,
+        opts: &crate::Args,
+    ) -> Result<Self> {
+        let w = Weights::parse(data, opts.scale)?;
+        let depth = if opts.rife.is_none() && !opts.direct() { opts.depth } else { 0 };
+        Self::build(w, width, height, opts, depth, opts.tile)
+    }
+
+    // Seed receives planar float RGB. Its diffusion tile size is independent
+    // of the compact model's own halo and storage buffer limits.
+    pub(crate) fn seed_base(
+        path: &Path,
+        width: usize,
+        height: usize,
+        opts: &crate::Args,
+    ) -> Result<Self> {
+        let data = fs::read(path).with_context(|| {
+            format!(
+                "SeedVR2 STSR needs a 2x --stsr-base compact pack: {}",
+                path.display()
+            )
+        })?;
+        let w = Weights::parse(&data, Some(2))?;
+        Self::build(w, width, height, opts, 0, None)
+    }
+
+    fn build(
+        w: Weights,
+        width: usize,
+        height: usize,
+        opts: &crate::Args,
+        depth: u8,
+        tile: Option<usize>,
+    ) -> Result<Self> {
         let half = opts.half();
         let halo = w.layers + usize::from(w.scale != w.native);
         let max_bytes = 128 * 1024 * 1024;
-        let mut edge = opts.tile.unwrap_or(2048);
+        let mut edge = tile.unwrap_or(2048);
         let tw;
         let th;
         loop {
             let a = edge.min(width);
             let b = edge.min(height);
             if (a + 2) * (b + 2) * w.channels * if half { 2 } else { 4 } <= max_bytes
-                && a * b * (if opts.rife.is_none() { 6 } else { 12 }) * w.scale.pow(2) <= max_bytes
+                && a * b * (if depth > 0 { 6 } else { 12 }) * w.scale.pow(2) <= max_bytes
             {
                 // 均分长边，避免最后一小条也重复处理整个大块。
                 let fit = |dim: usize, align: usize| {
@@ -149,15 +208,7 @@ impl Network {
             "--tile must exceed {} for this network",
             2 * halo
         );
-        let gpu = Compute::new(
-            &w,
-            tw,
-            th,
-            half,
-            if opts.rife.is_none() { opts.depth } else { 0 },
-            opts.adapter,
-            opts.plain,
-        )?;
+        let gpu = Compute::compact(&w, tw, th, half, depth, opts.adapter, opts.plain, opts.direct())?;
         Ok(Self {
             width,
             height,
@@ -180,16 +231,44 @@ impl Network {
         Ok(std::borrow::Cow::Owned(self.run(input)?))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn encode(&mut self, opt: &crate::Args, src: &crate::video::Source) -> Result<u64> {
+        let grid = self.grid();
+        crate::vulkan::direct::spatial(&mut self.gpu, opt, src, self.scale, grid,
+            crate::vulkan::graph::FramePolicy::Window)
+    }
+
+    pub(crate) fn grid(&self) -> crate::stsr::tiles::Grid {
+        let axis = |size, tile| (tile, spans(size, tile, self.halo));
+        [axis(self.width, self.tw), axis(self.height, self.th)]
+    }
+
+    pub(crate) fn patch_yuv(&mut self, input: &[u16]) -> Result<&[u16]> {
+        self.gpu.run(input)
+    }
+
     pub fn run<T: bytemuck::Pod + Default>(&mut self, rgb: &[T]) -> Result<Vec<T>> {
+        let mut out = Vec::new();
+        self.run_into(rgb, &mut out)?;
+        Ok(out)
+    }
+
+    pub(crate) fn run_into<T: bytemuck::Pod + Default>(
+        &mut self,
+        rgb: &[T],
+        out: &mut Vec<T>,
+    ) -> Result<()> {
         let (w, h, tw, th, s) = (self.width, self.height, self.tw, self.th, self.scale);
         ensure!(rgb.len() == w * h * 3, "Input shape mismatch");
         if (tw, th) == (w, h) {
-            return Ok(self.gpu.run(rgb)?.to_vec());
+            out.clear();
+            out.extend_from_slice(self.gpu.run(rgb)?);
+            return Ok(());
         }
         let mut input = vec![T::default(); tw * th * 3];
-        let mut out = vec![T::default(); w * h * 3 * s * s];
-        let xs = spans(w, tw, self.halo);
-        for (oy, y0, y1) in spans(h, th, self.halo) {
+        out.resize(w * h * 3 * s * s, T::default());
+        let [(_, xs), (_, ys)] = self.grid();
+        for (oy, y0, y1) in ys {
             for &(ox, x0, x1) in &xs {
                 for c in 0..3 {
                     for y in 0..th {
@@ -209,7 +288,7 @@ impl Network {
                 }
             }
         }
-        Ok(out)
+        Ok(())
     }
 }
 

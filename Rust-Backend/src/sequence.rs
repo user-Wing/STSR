@@ -14,7 +14,7 @@ impl Drop for Part {
         let _ = self.0.wait();
     }
 }
-fn parse(json: &str) -> Result<Vec<(u64, Option<PathBuf>)>> {
+pub(super) fn parse(json: &str) -> Result<Vec<(u64, Option<PathBuf>)>> {
     let mut v: Vec<(u64, Option<PathBuf>)> = serde_json::from_str(json)?;
     ensure!(
         v.first().is_some_and(|p| p.0 == 0) && v.windows(2).all(|p| p[0].0 < p[1].0),

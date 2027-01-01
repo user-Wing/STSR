@@ -1,22 +1,23 @@
-//! Real-ESRGAN single-model temporal reuse, v3 (30 dB criteria).
+//! Temporal planning and reconstruction for single-frame super-resolution.
 //!
 //! Two precomputed strategies are selected per shot from input-luma statistics:
 //!   * drifting-camera shots: sparse full-frame anchors; intermediate frames are
-//!     produced by an affine (subpixel) warp of the anchor's Real-ESRGAN P010 output;
+//!     produced by an affine (subpixel) warp of the anchor's P010 output;
 //!   * other shots: causal block reuse from the previous reconstructed frame with
 //!     integer-pixel per-leaf motion search, hierarchical mixed-size reuse tiles,
 //!     and model recomputation only for unmatched leaves.
 //!
-//! All decisions, motion vectors, affine matrices, dirty rectangles and reuse
-//! tiles are generated before GPU processing into a versioned JSON plan.
+//! Whole-clip and online plans use the same input-space rectangles and reuse
+//! tiles. Only the selected region engine interprets the SR model.
 
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 
 use crate::Args;
-use crate::compact::{self, Weights};
+use crate::reuse::{luma_block_error, psnr_from_mse};
+use backend::{Engine, Geometry, Model, Region as RectPlan};
 use crate::realtime::{self, JobLane, LiveBuffer};
 use crate::video::{Decoder, Source, ff_tool, stsr_decode_args};
-use crate::vulkan::texture::{Rect as GpuRect, TextureEngine};
+use crate::vulkan::texture::{TextureEngine, TextureModel};
 use crate::vulkan::warp::GpuWarp;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -30,8 +31,14 @@ use std::sync::{Arc, Mutex};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod temporal;
+
+pub(crate) mod backend;
+mod forecast;
+pub(crate) mod tiles;
+
 const PLAN_VERSION: u32 = 10;
-const HALO: u32 = 19;
+
 
 /// Worker count for CPU planning stages. `STSR_PLAN_WORKERS` optionally caps
 /// it so planning does not oversubscribe alongside FFmpeg decoding, shader
@@ -101,20 +108,6 @@ fn adjacent_luma_psnr(
 /// Effective pixel-equivalent cost of launching one more patch (two ring clears
 /// + 18 matrix dispatches). Based on measured ~2.3 ms per extra small patch.
 const PATCH_LAUNCH_EQUIV_PX: u64 = 8000;
-const KNOWN_COMPACT: [&str; 4] = [
-    "ef14c396c590246e928578b70223248cd292e68cb6dac180f9fb9ca6b9b53fea",
-    "2b9ab1ca55ad91f6b838ecff83860943bcd50253223317beedb177610bbf3ff6",
-    "da7f0fd8bfd0c9741bf48ae17175da000e34ac5838ae01a160f434139c83c2cc",
-    "3a59402862e6f8a1c32a9f8c2a63e4bf65b80b8b5a38252fac7969ad664246a7",
-];
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct RectPlan {
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ReuseTile {
@@ -238,7 +231,7 @@ fn integer_zoom_factor(w: &WarpSpec, width: usize, height: usize) -> Option<u8> 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct FramePlan {
     index: usize,
-    /// Valid rectangles to recompute with Real-ESRGAN (may be empty for full reuse).
+    /// Valid rectangles to recompute with the selected SR model (may be empty for full reuse).
     rects: Vec<RectPlan>,
     /// Causal integer-motion blocks copied from the previous reconstructed frame.
     tiles: Vec<ReuseTile>,
@@ -423,52 +416,29 @@ fn make_coarse_sampled(luma: &[u16], frames: usize, w: usize, h: usize) -> (Vec<
     (coarse, cw, ch)
 }
 
-fn detect_cuts_full(luma: &[u16], frames: usize, w: usize, h: usize) -> Vec<usize> {
-    let step = 4usize;
-    let sw = w.div_ceil(step);
-    let sh = h.div_ceil(step);
+fn detect_cuts_coarse(luma: &[u16], frames: usize, w: usize, h: usize) -> Vec<usize> {
+    // The motion pyramid already samples exactly the 4x4 grid used by SCD.
+    let pixels = w * h;
     let mut cuts = vec![0usize];
     let mut prev_hist = [0u32; 32];
-    let mut prev_sample = vec![0u16; sw * sh];
-    let mut hist = [0u32; 32];
-    for t in 0..frames {
-        hist.fill(0);
-        let base = t * w * h;
-        let mut idx = 0usize;
-        for y in (0..h).step_by(step) {
-            let row = base + y * w;
-            for x in (0..w).step_by(step) {
-                let v = luma[row + x];
-                prev_sample[idx] = v;
-                hist[(v >> 5) as usize] += 1;
-                idx += 1;
-            }
+    for (t, frame) in luma.chunks_exact(pixels).enumerate() {
+        let mut hist = [0u32; 32];
+        for &v in frame {
+            hist[(v >> 5) as usize] += 1;
         }
         if t > 0 {
-            let frame_bytes = sw * sh;
-            let prev_base = (t - 1) * w * h;
-            let _ = prev_base;
-            // We overwrite prev_sample above; recompute previous sample values
-            // directly from luma for the sparse comparison (no extra storage).
-            let prevt = t - 1;
-            let mut mad = 0u64;
-            let mut i = 0usize;
-            for y in (0..h).step_by(step) {
-                let row = prevt * w * h + y * w;
-                for x in (0..w).step_by(step) {
-                    mad += luma[row + x].abs_diff(prev_sample[i]) as u64;
-                    i += 1;
-                }
-            }
-            let mad = mad as f64 / frame_bytes as f64;
             let hd = prev_hist
                 .iter()
                 .zip(hist.iter())
                 .map(|(&a, &b)| a.abs_diff(b) as u64)
                 .sum::<u64>() as f64
-                / (2.0 * frame_bytes as f64);
-            if hd > 0.16 && mad > 24.0 * 4.0 {
-                cuts.push(t);
+                / (2.0 * pixels as f64);
+            if hd > 0.16 {
+                let prev = &luma[(t - 1) * pixels..t * pixels];
+                let mad = frame.iter().zip(prev).map(|(&a, &b)| a.abs_diff(b) as u64).sum::<u64>();
+                if mad > 96 * pixels as u64 {
+                    cuts.push(t);
+                }
             }
         }
         prev_hist = hist;
@@ -480,10 +450,10 @@ fn detect_cuts_full(luma: &[u16], frames: usize, w: usize, h: usize) -> Vec<usiz
     let mad_between = |a: usize, b: usize| -> f64 {
         let mut sum = 0u64;
         let mut count = 0u64;
-        for y in (0..h).step_by(8) {
+        for y in (0..h).step_by(2) {
             let ra = a * w * h + y * w;
             let rb = b * w * h + y * w;
-            for x in (0..w).step_by(8) {
+            for x in (0..w).step_by(2) {
                 sum += luma[ra + x].abs_diff(luma[rb + x]) as u64;
                 count += 1;
             }
@@ -493,22 +463,21 @@ fn detect_cuts_full(luma: &[u16], frames: usize, w: usize, h: usize) -> Vec<usiz
     let raw = cuts.clone();
     cuts.clear();
     cuts.push(0);
-    let mut skip_next = false;
+    let mut skip_until = 0;
     for &t in raw.iter().skip(1) {
-        if skip_next {
-            skip_next = false;
+        if t <= skip_until {
             continue;
         }
-        if t + 1 < frames {
-            let d_pc = mad_between(t - 1, t);
-            let d_pf = mad_between(t - 1, t + 1);
-            let d_cf = mad_between(t, t + 1);
+        let d_pc = mad_between(t - 1, t);
+        for future in t + 1..(t + 4).min(frames) {
+            let d_pf = mad_between(t - 1, future);
+            let d_cf = mad_between(t, future);
             if d_pc > 6.0 && d_pf < 0.55 * d_pc && d_cf > 0.70 * d_pc {
-                skip_next = true;
-                continue;
+                skip_until = future;
+                break;
             }
         }
-        cuts.push(t);
+        if skip_until < t { cuts.push(t); }
     }
     cuts.push(frames);
     cuts
@@ -572,27 +541,17 @@ fn make_groups(cuts: &[usize], keyframes: &[usize], frames: usize) -> Vec<(usize
     groups
 }
 
-fn patch_dims(r: &RectPlan, w: u32, h: u32) -> (u32, u32) {
-    let px0 = r.x.saturating_sub(HALO);
-    let py0 = r.y.saturating_sub(HALO);
-    let px1 = (r.x + r.w + HALO).min(w);
-    let py1 = (r.y + r.h + HALO).min(h);
-    let pw = (px1 - px0).div_ceil(16) * 16;
-    let ph = py1 - py0;
-    (pw, ph)
-}
-
-fn rect_work(rects: &[RectPlan], w: u32, h: u32) -> u64 {
+fn rect_work(geometry: Geometry, rects: &[RectPlan], w: u32, h: u32) -> u64 {
     rects
         .iter()
         .map(|r| {
-            let (pw, ph) = patch_dims(r, w, h);
+            let (pw, ph) = geometry.dims(r, w, h);
             pw as u64 * ph as u64 + PATCH_LAUNCH_EQUIV_PX
         })
         .sum()
 }
 
-fn greedy_merge(mut rects: Vec<RectPlan>, w: u32, h: u32) -> Vec<RectPlan> {
+fn greedy_merge(geometry: Geometry, mut rects: Vec<RectPlan>, w: u32, h: u32) -> Vec<RectPlan> {
     loop {
         let mut best: Option<(usize, usize, i64, RectPlan)> = None;
         let span = if rects.len() > 128 { 16 } else { rects.len() };
@@ -604,9 +563,9 @@ fn greedy_merge(mut rects: Vec<RectPlan>, w: u32, h: u32) -> Vec<RectPlan> {
                 let x2 = (a.x + a.w).max(b.x + b.w);
                 let y2 = (a.y + a.h).max(b.y + b.h);
                 let merged = RectPlan { x, y, w: x2 - x, h: y2 - y };
-                let (aw, ah) = patch_dims(a, w, h);
-                let (bw, bh) = patch_dims(b, w, h);
-                let (mw, mh) = patch_dims(&merged, w, h);
+                let (aw, ah) = geometry.dims(a, w, h);
+                let (bw, bh) = geometry.dims(b, w, h);
+                let (mw, mh) = geometry.dims(&merged, w, h);
                 let gain = aw as i64 * ah as i64 + bw as i64 * bh as i64
                     - mw as i64 * mh as i64
                     + PATCH_LAUNCH_EQUIV_PX as i64;
@@ -623,7 +582,7 @@ fn greedy_merge(mut rects: Vec<RectPlan>, w: u32, h: u32) -> Vec<RectPlan> {
     rects
 }
 
-fn row_run_rects(dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize, h: usize) -> Vec<RectPlan> {
+fn row_run_rects(geometry: Geometry, dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize, h: usize) -> Vec<RectPlan> {
     let mut rects: Vec<RectPlan> = Vec::new();
     let mut open: HashMap<(usize, usize), usize> = HashMap::new();
     for sy in 0..ny {
@@ -660,11 +619,21 @@ fn row_run_rects(dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize, h
         }
         open = next;
     }
-    greedy_merge(rects, w as u32, h as u32)
+    greedy_merge(geometry, rects, w as u32, h as u32)
 }
 
-fn component_rects(dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize, h: usize) -> Vec<RectPlan> {
-    let rows = row_run_rects(dirty, nx, ny, block, w, h);
+fn component_rects(geometry: Geometry, dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize, h: usize) -> Vec<RectPlan> {
+    if !dirty.contains(&true) { return Vec::new(); }
+    let mut rows = row_run_rects(geometry, dirty, nx, ny, block, w, h);
+    // Only explore the perpendicular direction for fragmented schedules.
+    if rows.len() > 1 && std::env::var_os("STSR_LOCAL_REFRESH").is_some() {
+        let transposed: Vec<_> = (0..nx).flat_map(|x| (0..ny).map(move |y| dirty[y*nx+x])).collect();
+        let cols: Vec<_> = row_run_rects(geometry, &transposed, ny, nx, block, h, w).into_iter()
+            .map(|r| RectPlan { x: r.y, y: r.x, w: r.h, h: r.w }).collect();
+        if rect_work(geometry, &cols, w as u32, h as u32) < rect_work(geometry, &rows, w as u32, h as u32) {
+            rows = cols;
+        }
+    }
     let mut comp: Vec<RectPlan> = Vec::new();
     let mut seen = vec![false; dirty.len()];
     for sy in 0..ny {
@@ -712,60 +681,18 @@ fn component_rects(dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize,
             });
         }
     }
-    let boxes = greedy_merge(comp, w as u32, h as u32);
-    let mut best = if rect_work(&boxes, w as u32, h as u32) < rect_work(&rows, w as u32, h as u32) {
+    let boxes = greedy_merge(geometry, comp, w as u32, h as u32);
+    let mut best = if rect_work(geometry, &boxes, w as u32, h as u32) < rect_work(geometry, &rows, w as u32, h as u32) {
         boxes
     } else {
         rows
     };
     // If the patch-launch overhead makes the sparse schedule more expensive
     // than one contiguous full-frame patch, fall back to a single full patch.
-    if rect_work(&best, w as u32, h as u32) > (w * h) as u64 {
+    if rect_work(geometry, &best, w as u32, h as u32) > (w * h) as u64 {
         best = vec![RectPlan { x: 0, y: 0, w: w as u32, h: h as u32 }];
     }
     best
-}
-
-fn luma_mse_block(
-    cur: &[u16],
-    prev: &[u16],
-    w: usize,
-    x0: usize,
-    y0: usize,
-    x1: usize,
-    y1: usize,
-    dx: i32,
-    dy: i32,
-) -> Option<f64> {
-    let sx0 = x0 as i32 + dx;
-    let sy0 = y0 as i32 + dy;
-    let sx1 = x1 as i32 + dx;
-    let sy1 = y1 as i32 + dy;
-    if sx0 < 0 || sy0 < 0 || sx1 > w as i32 || sy1 > prev.len() as i32 / w as i32 {
-        return None;
-    }
-    let (sx0, sy0, sx1, sy1) = (sx0 as usize, sy0 as usize, sx1 as usize, sy1 as usize);
-    let mut sum = 0u64;
-    let mut n = 0u64;
-    for y in 0..(y1 - y0) {
-        let a = (y0 + y) * w + x0;
-        let b = (sy0 + y) * w + sx0;
-        for x in 0..(x1 - x0) {
-            let d = cur[a + x].abs_diff(prev[b + x]) as u64;
-            sum += d * d;
-            n += 1;
-        }
-    }
-    let _ = (sx1, sy1);
-    Some(sum as f64 / n.max(1) as f64)
-}
-
-fn psnr_from_mse(mse: f64) -> f32 {
-    if mse <= 0.0 {
-        200.0
-    } else {
-        (10.0 * (1023.0f64 * 1023.0 / mse).log10()) as f32
-    }
 }
 
 fn best_motion(
@@ -782,7 +709,7 @@ fn best_motion(
     x1: usize,
     y1: usize,
     radius: i32,
-) -> Option<(i32, i32, f32)> {
+) -> Option<(i32, i32, f32, i64)> {
     if radius <= 0 {
         return None;
     }
@@ -794,34 +721,23 @@ fn best_motion(
     if qx1 <= qx0 || qy1 <= qy0 {
         return None;
     }
-    let sr = radius / 4 + 1;
+    let sr = radius / 4;
     let mut best = (0i32, 0i32, u64::MAX);
-    for dy in -sr..=sr {
-        for dx in -sr..=sr {
-            if (dx * 4).abs() > radius || (dy * 4).abs() > radius {
-                continue;
-            }
+    // Clip the search region once. A partial SAD cannot decrease. Retain
+    // raster order so a tie always selects the same candidate as full search.
+    for dy in -sr.min(qy0 as i32)..=sr.min((ch - qy1) as i32) {
+        'coarse: for dx in -sr.min(qx0 as i32)..=sr.min((cw - qx1) as i32) {
             let mut sad = 0u64;
-            let mut ok = true;
-            'coarse: for y in qy0..qy1 {
-                let sy = y as i32 + dy;
-                if sy < 0 || sy >= ch as i32 {
-                    ok = false;
-                    break;
+            for y in qy0..qy1 {
+                let a = y * cw + qx0;
+                let b = (y as i32 + dy) as usize * cw + (qx0 as i32 + dx) as usize;
+                let width = qx1 - qx0;
+                for (&u, &v) in cur_coarse[a..a+width].iter().zip(&prev_coarse[b..b+width]) {
+                    sad += u.abs_diff(v) as u64;
                 }
-                for x in qx0..qx1 {
-                    let sx = x as i32 + dx;
-                    if sx < 0 || sx >= cw as i32 {
-                        ok = false;
-                        break 'coarse;
-                    }
-                    sad += cur_coarse[y * cw + x]
-                        .abs_diff(prev_coarse[sy as usize * cw + sx as usize]) as u64;
-                }
+                if sad >= best.2 { continue 'coarse; }
             }
-            if ok && sad < best.2 {
-                best = (dx * 4, dy * 4, sad);
-            }
+            best = (dx * 4, dy * 4, sad);
         }
     }
     if best.2 == u64::MAX {
@@ -831,8 +747,11 @@ fn best_motion(
     // deterministic 16x16 subsampled grid.
     let step = ((x1 - x0).max(y1 - y0) / 16).max(1);
     let mut best_full = (best.0, best.1, u64::MAX);
-    for dy in (best.1 - 3)..=(best.1 + 3) {
-        for dx in (best.0 - 3)..=(best.0 + 3) {
+    // Test the coarse direction first. Its partial-SAD bound prunes weaker
+    // offsets early. Keep raster tie-breaking, including at picture edges.
+    const OFFSETS: [i32; 7] = [0, -1, 1, -2, 2, -3, 3];
+    for dy in OFFSETS.map(|d| best.1 + d) {
+        'refine: for dx in OFFSETS.map(|d| best.0 + d) {
             if dx.abs() > radius || dy.abs() > radius {
                 continue;
             }
@@ -844,15 +763,16 @@ fn best_motion(
             let mut sad = 0u64;
             for y in (y0..y1).step_by(step) {
                 let a = y * w;
-                let b = (y0 as i32 + dy) as usize * w;
-                let _ = b;
                 let by = (sy0 as usize) + (y - y0);
                 for x in (x0..x1).step_by(step) {
                     let bx = (sx0 as usize) + (x - x0);
                     sad += cur[a + x].abs_diff(prev[by * w + bx]) as u64;
                 }
+                if sad > best_full.2 || (sad == best_full.2 && (dy, dx) >= (best_full.1, best_full.0)) {
+                    continue 'refine;
+                }
             }
-            if sad < best_full.2 {
+            if (sad, dy, dx) < (best_full.2, best_full.1, best_full.0) {
                 best_full = (dx, dy, sad);
             }
         }
@@ -860,8 +780,8 @@ fn best_motion(
     if best_full.2 == u64::MAX {
         return None;
     }
-    let mse = luma_mse_block(cur, prev, w, x0, y0, x1, y1, best_full.0, best_full.1)?;
-    Some((best_full.0, best_full.1, psnr_from_mse(mse)))
+    let (mse, dc) = luma_block_error(cur, prev, w, x0, y0, x1, y1, best_full.0, best_full.1)?;
+    Some((best_full.0, best_full.1, psnr_from_mse(mse), dc))
 }
 
 fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
@@ -1139,6 +1059,7 @@ fn shot_brightness_excursion(luma: &[u16], w: usize, h: usize, s: usize, e: usiz
 }
 
 fn causal_frame_plan(
+    geometry: Geometry,
     t: usize,
     global_index: usize,
     reference_t: usize,
@@ -1157,6 +1078,12 @@ fn causal_frame_plan(
     let ny = h.div_ceil(block);
     let len = nx * ny;
     let adaptive = std::env::var_os("STSR_ADAPTIVE").is_some();
+    let search_ceiling = std::env::var("STSR_SEARCH_CEILING")
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(36.0);
+    let no_dc = std::env::var_os("STSR_NO_DC").is_some();
+    let use_gain = std::env::var_os("STSR_USE_GAIN").is_some();
     let adaptive_edge = std::env::var("STSR_ADAPTIVE_EDGE")
         .ok()
         .and_then(|v| v.parse::<f32>().ok())
@@ -1212,22 +1139,18 @@ fn causal_frame_plan(
             } else {
                 threshold
             };
-            let mse0 = luma_mse_block(cur, prev, w, x0, y0, x1, y1, 0, 0).unwrap_or(f64::INFINITY);
-            let mut pin = psnr_from_mse(mse0);
+            let (mse0, mut residual) = luma_block_error(cur, prev, w, x0, y0, x1, y1, 0, 0).unwrap();
+            let pin = psnr_from_mse(mse0);
             let (mut dx, mut dy) = (0, 0);
             // Even when zero-motion already clears the reuse gate, low-motion
             // blocks are searched for an integer shift so that a cheap low
             // threshold does not turn into ghosted same-position copying.
             // The ceiling is deliberately independent of the reuse gate.
-            let search_ceiling = std::env::var("STSR_SEARCH_CEILING")
-                .ok()
-                .and_then(|s| s.parse::<f32>().ok())
-                .unwrap_or(36.0);
             let want_motion = pin < search_ceiling;
             if pin >= local_threshold && !want_motion {
                 reuse[idx] = true;
             } else if motion_radius > 0
-                && let Some((mx, my, mp)) = best_motion(
+                && let Some((mx, my, mp, dc)) = best_motion(
                     cur,
                     prev,
                     cur_coarse,
@@ -1249,7 +1172,7 @@ fn causal_frame_plan(
                     mp >= local_threshold
                 };
                 if accepted {
-                    pin = mp;
+                    residual = dc;
                     dx = mx;
                     dy = my;
                     reuse[idx] = true;
@@ -1259,17 +1182,17 @@ fn causal_frame_plan(
             } else if pin >= local_threshold {
                 reuse[idx] = true;
             }
-            let _ = pin;
             if reuse[idx] {
                 dxs[idx] = dx;
                 dys[idx] = dy;
-                if std::env::var_os("STSR_NO_DC").is_none() {
-                    let mut sum = 0i64;
+                if !no_dc {
+                    let n = ((x1 - x0) * (y1 - y0)) as i64;
+                    dcs[idx] = (residual as f64 / n as f64).round().clamp(-256.0, 255.0) as i16;
+                    if !use_gain { continue; }
                     let mut sx = 0i64;
                     let mut sy = 0i64;
                     let mut sxx = 0i64;
                     let mut sxy = 0i64;
-                    let n = ((x1 - x0) * (y1 - y0)) as i64;
                     for yy in y0..y1 {
                         let prev_y = (yy as i32 + dy) as usize;
                         let row = yy * w;
@@ -1278,16 +1201,14 @@ fn causal_frame_plan(
                             let prev_x = (xx as i32 + dx) as usize;
                             let a = prev[srow + prev_x] as i64;
                             let b = cur[row + xx] as i64;
-                            sum += b - a;
                             sx += a;
                             sy += b;
                             sxx += a * a;
                             sxy += a * b;
                         }
                     }
-                    dcs[idx] = (sum as f64 / n as f64).round().clamp(-256.0, 255.0) as i16;
                     let den = n * sxx - sx * sx;
-                    if std::env::var_os("STSR_USE_GAIN").is_some() && den.abs() > n * 64 {
+                    if den.abs() > n * 64 {
                         let g = ((n * sxy - sx * sy) as f64 / den as f64).clamp(0.75, 1.5);
                         gains[idx] = (g * 256.0).round() as u16;
                     }
@@ -1301,7 +1222,7 @@ fn causal_frame_plan(
     // Fast path: the complete frame is reusable at zero motion.
     let all_same_zero = reuse.iter().all(|&r| r) && dxs.iter().all(|&v| v == 0) && dys.iter().all(|&v| v == 0);
     let mut tiles = Vec::new();
-    let rects = component_rects(&dirty, nx, ny, block, w, h);
+    let rects = component_rects(geometry, &dirty, nx, ny, block, w, h);
     if all_same_zero {
         tiles.push(ReuseTile {
             x: 0,
@@ -1437,7 +1358,7 @@ fn finalize_causal_frame_plan(
     // Fast path: the complete frame is reusable at zero motion.
     let all_same_zero = reuse.iter().all(|&r| r) && dxs.iter().all(|&v| v == 0) && dys.iter().all(|&v| v == 0);
     let mut tiles = Vec::new();
-    let rects = component_rects(dirty, nx, ny, block, w, h);
+    let rects = component_rects(Geometry::default(), dirty, nx, ny, block, w, h);
     if all_same_zero {
         tiles.push(ReuseTile {
             x: 0,
@@ -1551,6 +1472,7 @@ fn finalize_causal_frame_plan(
 /// Per-block decision logic using GPU-computed block statistics. Mirrors the
 /// scalar `causal_frame_plan` decision rules exactly.
 #[allow(clippy::too_many_arguments)]
+#[cfg(windows)]
 fn causal_frame_plan_from_gpu_stats(
     stats: &[crate::gpuplan::BlockOut],
     frame_stats_index: usize,
@@ -1667,6 +1589,7 @@ fn causal_frame_plan_from_gpu_stats(
 /// shortlist entry is scored with the real per-block motion planner. Non-root
 /// references are allowed: the writer assembles frames in descending order.
 fn plan_future_cross_shot(
+    geometry: Geometry,
     luma: &[u16],
     coarse: &[u16],
     w: usize,
@@ -1750,6 +1673,7 @@ fn plan_future_cross_shot(
                         let mut chosen_ref = None;
                         for &r in &choices[pos] {
                             let candidate = causal_frame_plan(
+                                geometry,
                                 t,
                                 base + t,
                                 r,
@@ -1926,12 +1850,8 @@ fn build_plan(opt: &Args, source: &Source) -> Result<Plan> {
     let w = source.w;
     let h = source.h;
     let t_cuts = Instant::now();
-    let (cuts, (coarse, cw, ch)) = std::thread::scope(|scope| {
-        let luma_ref: &[u16] = &luma;
-        let cuts_handle = scope.spawn(move || detect_cuts_full(luma_ref, frames, w, h));
-        let coarse = make_coarse_sampled(&luma, frames, w, h);
-        (cuts_handle.join().unwrap_or_default(), coarse)
-    });
+    let (coarse, cw, ch) = make_coarse_sampled(&luma, frames, w, h);
+    let cuts = detect_cuts_coarse(&coarse, frames, cw, ch);
     let cuts_secs = t_cuts.elapsed().as_secs_f64();
     let t_keys = Instant::now();
     let mut keyframes = key_handle.join().unwrap_or_default();
@@ -2094,6 +2014,7 @@ fn build_plan(opt: &Args, source: &Source) -> Result<Plan> {
                                         }
                                     } else {
                                         causal_frame_plan(
+                                            opt.sr_geometry,
                                             t,
                                             t,
                                             t - 1,
@@ -2177,7 +2098,7 @@ fn build_plan(opt: &Args, source: &Source) -> Result<Plan> {
             }
             compute_rects += fp.rects.len() as u64;
             for r in &fp.rects {
-                let (pw, ph) = patch_dims(r, w as u32, h as u32);
+                let (pw, ph) = opt.sr_geometry.dims(r, w as u32, h as u32);
                 physical_patch_pixels += pw as u64 * ph as u64;
             }
         }
@@ -2410,6 +2331,7 @@ fn apply_tiles_band(
     let band_rows = dst_luma.len() / row_bytes;
     let chroma_rows = dst_chroma.len() / row_bytes;
     if !skip_copy {
+        let allow_stream = std::env::var_os("STSR_SCALAR_COPY").is_none();
         let mut streamed = false;
         for c in copies {
             let (x0, y0, x1, y1) = (c.x0 as usize, c.y0 as usize, c.x1 as usize, c.y1 as usize);
@@ -2427,6 +2349,7 @@ fn apply_tiles_band(
                     streamed |= copy_row_stream(
                         &mut dst_luma[dr..dr + len],
                         &prev[sr..sr + len],
+                        allow_stream,
                     );
                 }
             }
@@ -2441,6 +2364,7 @@ fn apply_tiles_band(
                     streamed |= copy_row_stream(
                         &mut dst_chroma[dr..dr + len],
                         &prev[sr..sr + len],
+                        allow_stream,
                     );
                 }
             }
@@ -2497,10 +2421,10 @@ fn apply_tiles_band(
 /// traffic for destination buffers that will not be reread by the writer.
 /// Returns true when streaming stores were used (caller issues one sfence).
 #[inline]
-fn copy_row_stream(dst: &mut [u8], src: &[u8]) -> bool {
+fn copy_row_stream(dst: &mut [u8], src: &[u8], allow_stream: bool) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::env::var_os("STSR_SCALAR_COPY").is_none()
+        if allow_stream
             && dst.len() >= 1024
             && (dst.as_ptr() as usize).is_multiple_of(32)
             && is_x86_feature_detected!("avx2")
@@ -2585,6 +2509,32 @@ unsafe fn apply_dc_row_avx2(words: &mut [u16], delta: i32) {
             i += 1;
         }
     }
+}
+
+/// Update a uniquely owned causal output. A merged inference rectangle can
+/// include clean tiles. Preserve those and all motion sources before writing
+/// anything to the previous frame (including overlapping motion vectors).
+fn update_causal_p010(prev: &mut [u8], patch: &mut [u8], fp: &FramePlan, w: usize, h: usize) {
+    for t in &fp.tiles {
+        if t.dx != 0 || t.dy != 0 || fp.rects.iter().any(|r|
+            t.x < r.x + r.w && r.x < t.x + t.w && t.y < r.y + r.h && r.y < t.y + t.h)
+        {
+            p010_block_copy_shift(patch, prev, t.x as usize, t.y as usize,
+                (t.x + t.w) as usize, (t.y + t.h) as usize, t.dx, t.dy, w, h);
+        }
+    }
+    for r in &fp.rects {
+        p010_block_copy_shift(prev, patch, r.x as usize, r.y as usize,
+            (r.x + r.w) as usize, (r.y + r.h) as usize, 0, 0, w, h);
+    }
+    for t in &fp.tiles {
+        if t.dx != 0 || t.dy != 0 {
+            p010_block_copy_shift(prev, patch, t.x as usize, t.y as usize,
+                (t.x + t.w) as usize, (t.y + t.h) as usize, 0, 0, w, h);
+        }
+    }
+    let (y, uv) = prev.split_at_mut(8 * w * h);
+    apply_tiles_band(y, 0, uv, 0, &[], &[], &fp.tiles, w, h);
 }
 
 /// Assemble all causal tiles of one P010 frame in parallel across disjoint
@@ -2987,12 +2937,14 @@ fn build_window_plan(
     );
     let nx = w.div_ceil(block);
     let ny = h.div_ceil(block);
-    let cuts_local = detect_cuts_full(luma, frames, w, h);
     let (coarse, cw, ch) = make_coarse_sampled(luma, frames, w, h);
+    let cuts_local = detect_cuts_coarse(&coarse, frames, cw, ch);
     let carry_prev = opt.stsr_cross_window && prev_luma.is_some();
     let parity_reference = parity_override.unwrap_or_else(|| {
         (opt.rife_combo && opt.stsr_rife_parity) || std::env::var_os("STSR_PARITY").is_some()
     });
+    let try_original = parity_reference && opt.rife_combo
+        && std::env::var("STSR_RIFE_ORIGINAL_REF").as_deref() == Ok("1");
     let parity_carry =
         parity_reference && base >= 2 && prev_luma.is_some() && prev2_luma.is_some();
     let cross_cut_reuse = opt.stsr_cross_window
@@ -3012,6 +2964,9 @@ fn build_window_plan(
     } else {
         None
     };
+    let cut_at_start = prev_coarse_single.as_deref().is_some_and(|prev| {
+        temporal::boundary_cut(prev, &coarse, cw * ch)
+    });
     let plan_luma: &[u16] = luma;
     let plan_coarse: &[u16] = &coarse;
     let mut frames_plan: Vec<FramePlan> = Vec::with_capacity(frames);
@@ -3020,6 +2975,7 @@ fn build_window_plan(
     let cross_all = opt.stsr_cross_reference && std::env::var_os("STSR_CROSS_ALL").is_some();
     if cross_all {
         let (plans, refs) = plan_future_cross_shot(
+            opt.sr_geometry,
             luma,
             &coarse,
             w,
@@ -3132,6 +3088,7 @@ fn build_window_plan(
             });
         } else if opt.stsr_cross_reference {
             let (plans, refs) = plan_future_cross_shot(
+                opt.sr_geometry,
                 luma,
                 &coarse,
                 w,
@@ -3188,12 +3145,12 @@ fn build_window_plan(
                                         // window still restarts with two full
                                         // frames of the new shot.
                                         let window_tail =
-                                            s == 0 && parity_carry && t < 2;
+                                            s == 0 && parity_carry && !cut_at_start && t < 2;
                                         (t < s + 2 && !window_tail)
-                                            || refresh_slice[t - s]
+                                            || (t > s && refresh_slice[t - s])
                                     } else {
                                         refresh_slice[t - s]
-                                            && !(t == 0 && carry_prev)
+                                            && !(t == 0 && carry_prev && !cut_at_start)
                                             && !(cross_cut_reuse && t + luma_offset > 0)
                                     };
                                     let fp = if force_full {
@@ -3222,6 +3179,7 @@ fn build_window_plan(
                                         );
                                         tmp_coarse.extend_from_slice(&coarse_slice[..cw * ch]);
                                         causal_frame_plan(
+                                            opt.sr_geometry,
                                             1,
                                             base,
                                             0,
@@ -3252,6 +3210,7 @@ fn build_window_plan(
                                             &coarse_slice[cw * ch..2 * cw * ch],
                                         );
                                         causal_frame_plan(
+                                            opt.sr_geometry,
                                             1,
                                             base + 1,
                                             0,
@@ -3268,6 +3227,7 @@ fn build_window_plan(
                                         )
                                     } else if parity_reference {
                                         causal_frame_plan(
+                                            opt.sr_geometry,
                                             t,
                                             base + t,
                                             t - 2,
@@ -3294,6 +3254,7 @@ fn build_window_plan(
                                         );
                                         tmp_coarse.extend_from_slice(&coarse_slice[..cw * ch]);
                                         causal_frame_plan(
+                                            opt.sr_geometry,
                                             1,
                                             base,
                                             0,
@@ -3310,6 +3271,7 @@ fn build_window_plan(
                                         )
                                     } else {
                                         causal_frame_plan(
+                                            opt.sr_geometry,
                                             t,
                                             base + t,
                                             t - 1,
@@ -3325,6 +3287,24 @@ fn build_window_plan(
                                             opt.stsr_motion_radius,
                                         )
                                     };
+                                    // An interpolation can be closer to its own source
+                                    // than the previous interpolation. Use only references
+                                    // inside this shot. A single source keeps row copies contiguous.
+                                    let fp = if try_original && t > s && (base + t) % 2 == 1
+                                        && !fp.rects.is_empty() && !refresh_slice[t - s] {
+                                        let alt = causal_frame_plan(
+                                            opt.sr_geometry, t, base + t, t - 1, None, luma_slice, coarse_slice,
+                                            w, h, cw, ch, block, threshold, opt.stsr_motion_radius,
+                                        );
+                                        if rect_work(opt.sr_geometry, &alt.rects, w as u32, h as u32)
+                                            < rect_work(opt.sr_geometry, &fp.rects, w as u32, h as u32) {
+                                            alt
+                                        } else {
+                                            fp
+                                        }
+                                    } else {
+                                        fp
+                                    };
                                     (t - s, fp)
                                 })
                                 .collect()
@@ -3337,6 +3317,9 @@ fn build_window_plan(
                     }
                 }
             });
+            if std::env::var_os("STSR_LOCAL_REFRESH").is_some() {
+                temporal::refresh_references(slots.iter_mut().rev().flatten(), nx, ny, block);
+            }
             for fp in slots {
                 let fp = fp.context("Missing window causal frame plan")?;
                 dirty_pixels += fp.compute_pixels;
@@ -3359,6 +3342,18 @@ fn build_window_plan(
     }
     }
     ensure!(frames_plan.len() == frames, "Window frame plan length mismatch");
+    finish_window_plan(opt, source, base, frames_plan, threshold, cuts_local, shots, cross_reference_replacements)
+}
+
+fn finish_window_plan(
+    opt: &Args, source: &Source, base: usize, frames_plan: Vec<FramePlan>, threshold: f32,
+    cuts_local: Vec<usize>, shots: Vec<ShotPlan>, cross_reference_replacements: usize,
+) -> Result<Plan> {
+    let (w, h) = (source.w, source.h);
+    let pixels = w * h;
+    let frames = frames_plan.len();
+    let block = opt.stsr_block as usize;
+    let (nx, ny) = (w.div_ceil(block), h.div_ceil(block));
     let mut total_pixels = 0u64;
     let mut compute_pixels = 0u64;
     let mut reuse_pixels = 0u64;
@@ -3390,7 +3385,7 @@ fn build_window_plan(
         }
         compute_rects += fp.rects.len() as u64;
         for r in &fp.rects {
-            let (pw, ph) = patch_dims(r, w as u32, h as u32);
+            let (pw, ph) = opt.sr_geometry.dims(r, w as u32, h as u32);
             physical_patch_pixels += pw as u64 * ph as u64;
         }
     }
@@ -3407,8 +3402,8 @@ fn build_window_plan(
         block: block as u32,
         nx,
         ny,
-        threshold: threshold,
-        motion_radius: opt.stsr_motion_radius,
+        threshold,
+        motion_radius: if opt.stsr_rife_inter { 0 } else { opt.stsr_motion_radius },
         warp_interval: opt.stsr_warp_interval,
         cuts: global_cuts,
         keyframes: vec![base],
@@ -3429,16 +3424,21 @@ fn build_window_plan(
     })
 }
 
+// For every clamped 10-bit studio code, the rounded 1023/876 expansion
+// equals x plus this fixed-point 147/876 term. Exhaustively tested below.
+#[inline]
+fn expand_luma10(code: u16) -> u16 {
+    let x = code.saturating_sub(64).min(876);
+    x + ((x as u32 * 10997 + 33124) >> 16) as u16
+}
+
 fn cpu_luma_from_native(
     frames: &[Vec<u16>],
     prev_y: Option<&[u16]>,
     pixels: usize,
     p010: bool,
 ) -> (Vec<u16>, Option<Vec<u16>>) {
-    let map = |v: u16| -> u16 {
-        let c = if p010 { (v >> 6) as i32 } else { v as i32 };
-        (((c - 64) * 1023 + 438) / 876).clamp(0, 1023) as u16
-    };
+    let map = |v: u16| expand_luma10(if p010 { v >> 6 } else { v });
     let mut luma = Vec::with_capacity(frames.len() * pixels);
     for f in frames {
         luma.extend(f[..pixels].iter().map(|&v| map(v)));
@@ -3694,7 +3694,7 @@ fn build_window_plan_gpu(
         }
         compute_rects += fp.rects.len() as u64;
         for r in &fp.rects {
-            let (pw, ph) = patch_dims(r, w as u32, h as u32);
+            let (pw, ph) = opt.sr_geometry.dims(r, w as u32, h as u32);
             physical_patch_pixels += pw as u64 * ph as u64;
         }
     }
@@ -3739,6 +3739,7 @@ fn build_window_plan_gpu(
 
 struct RawWindow {
     start: usize,
+    queue_limit: usize,
     frames: Vec<Vec<u16>>,
     luma: Vec<u16>,
     prev_luma: Option<Vec<u16>>,
@@ -3749,6 +3750,7 @@ struct RawWindow {
 
 struct PlannedWindow {
     plan: Arc<Plan>,
+    queue_limit: usize,
     frames: Vec<Vec<u16>>,
 }
 
@@ -3760,6 +3762,7 @@ struct FinishedWindow {
 
 #[derive(Clone, Default)]
 struct PaceStats {
+    queued_at_secs: Vec<f64>,
     target_fps: f64,
     frames: u64,
     deadline_misses: u64,
@@ -3805,10 +3808,7 @@ type WindowRunTuple = (
 fn plan_luma10(frame: &[u16], pixels: usize) -> Vec<u16> {
     frame[..pixels]
         .iter()
-        .map(|&v| {
-            let limited = (v >> 6) as i32;
-            (((limited - 64) * 1023 + 438) / 876).clamp(0, 1023) as u16
-        })
+        .map(|&v| expand_luma10(v >> 6))
         .collect()
 }
 
@@ -3824,24 +3824,46 @@ fn first_packet_pts(input: &Path, seek: f64) -> Option<f64> {
             "-read_intervals",
             &format!("{seek}%+20"),
             "-show_entries",
-            "packet=pts_time",
+            "packet=pts_time:format=start_time",
             "-of",
-            "csv=p=0",
+            "compact=p=1:nk=1",
         ])
         .arg(input)
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
-    let mut best: Option<f64> = None;
-    for line in text.lines() {
-        if let Ok(t) = line.trim().trim_end_matches(',').parse::<f64>()
-            && t >= seek - 1e-6
-            && best.is_none_or(|b| t < b)
-        {
-            best = Some(t);
+    let start = text.lines()
+        .find_map(|s| s.strip_prefix("format|")?.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    text.lines()
+        .filter_map(|s| s.strip_prefix("packet|")?.split('|').next()?.parse::<f64>().ok())
+        .map(|t| t - start)
+        .filter(|&t| t >= seek - 1e-6)
+        .min_by(f64::total_cmp)
+}
+
+// Count completed outputs at their deadlines. The frame held by the
+// consumer counts towards the reserve, unassembled work never does.
+fn delivery_inventory(queued: &[f64], origin: f64, fps: f64) -> (usize, usize, usize) {
+    let (mut first, mut peak, mut misses) = (0, 0, 0);
+    let mut ready = 0;
+    for i in 0..queued.len() {
+        let deadline = origin + i as f64 / fps;
+        while ready < queued.len() && queued[ready] <= deadline {
+            ready += 1;
         }
+        let count = ready.saturating_sub(i);
+        if i == 0 { first = count; }
+        peak = peak.max(count);
+        misses += usize::from(count == 0);
     }
-    best
+    (first, peak, misses)
+}
+
+#[test]
+fn inventory_excludes_late_frames_and_tracks_growth() {
+    assert_eq!(delivery_inventory(&[0.1, 1.2, 1.3, 1.4], 1.0, 2.0), (1, 3, 0));
+    assert_eq!(delivery_inventory(&[0.1, 1.6, 2.5], 1.0, 2.0), (1, 1, 2));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3968,6 +3990,7 @@ fn retain_recent_frame(
     keep: usize,
     spare: &mut Option<Vec<u8>>,
     output_size: usize,
+    return_to_shader: Option<&mpsc::SyncSender<Vec<u8>>>,
 ) {
     recent.push_back((index, frame));
     while recent.len() > keep {
@@ -3975,7 +3998,11 @@ fn retain_recent_frame(
             && let Ok(buf) = Arc::try_unwrap(old)
             && buf.len() == output_size
         {
-            *spare = Some(buf);
+            if let Some(old) = spare.replace(buf)
+                && let Some(tx) = return_to_shader
+            {
+                let _ = tx.try_send(old);
+            }
         }
     }
 }
@@ -3989,7 +4016,7 @@ fn real_frame_proxy_ms(fp: &FramePlan, width: usize, height: usize) -> f64 {
     }
     let mut physical = 0u64;
     for r in &fp.rects {
-        let (pw, ph) = patch_dims(r, width as u32, height as u32);
+        let (pw, ph) = Geometry::default().dims(r, width as u32, height as u32);
         physical += pw as u64 * ph as u64;
     }
     0.8 + fp.rects.len() as f64 * 0.9 + physical as f64 / 4300.0
@@ -4087,7 +4114,7 @@ fn make_live_window(planned: PlannedWindow) -> (LiveWindow, u64) {
 
 fn collect_live_slot(
     slot: usize,
-    engine: &mut TextureEngine,
+    engine: &mut dyn Engine,
     slots: &mut [Option<LiveSlotOwner>; 2],
     windows: &mut VecDeque<LiveWindow>,
 ) -> Result<()> {
@@ -4131,7 +4158,7 @@ fn recv_live_plan(
     }
 }
 
-/// Frame-aware main orchestrator for real-time RealESR.
+/// Frame-aware main orchestrator for real-time region inference.
 ///
 /// Windows enter a bounded look-ahead queue. Every new window is counted for
 /// full-frame work immediately. GPU slots first take pending jobs from the
@@ -4143,15 +4170,14 @@ fn recv_live_plan(
 fn run_realtime_orchestrator(
     plan_rx: mpsc::Receiver<Result<PlannedWindow>>,
     out_tx: mpsc::SyncSender<Result<FinishedWindow>>,
-    engine: &mut Option<TextureEngine>,
-    last: u32,
+    engine: &mut Option<Box<dyn Engine>>,
     lookahead_frames: usize,
     live: &LiveBuffer,
     process_start: Instant,
 ) -> Result<(WindowAggregate, usize, usize, Duration, usize, RealtimeSchedStats)> {
     let engine = engine
-        .as_mut()
-        .context("STSR realtime scheduler requires the RealESR texture engine")?;
+        .as_deref_mut()
+        .context("STSR realtime scheduler requires a region engine")?;
     let rt_trace = std::env::var_os("STSR_REALTIME_TRACE").is_some();
     let mut aggregate = WindowAggregate::default();
     let mut stats = RealtimeSchedStats {
@@ -4264,7 +4290,7 @@ fn run_realtime_orchestrator(
             // delivery thread keeps consuming the ring, so low-motion windows
             // can fill the reserve above the startup target instead of
             // allocating unbounded 4K frames.
-            live.wait_for_room(m);
+            ensure!(live.wait_for_room(m, live.max_frames), "STSR writer queue stalled");
             live.add_queued(m);
             if out_tx
                 .send(Ok(FinishedWindow {
@@ -4372,18 +4398,9 @@ fn run_realtime_orchestrator(
                 }
             }
             let _ = full_frame;
-            let rects: Vec<GpuRect> = window.planned.plan.groups[0].frames[li]
-                .rects
-                .iter()
-                .map(|r| GpuRect {
-                    x: r.x,
-                    y: r.y,
-                    w: r.w,
-                    h: r.h,
-                })
-                .collect();
-            engine.upload(slot, &window.planned.frames[li])?;
-            engine.submit(slot, &rects, last)?;
+            let fp = &window.planned.plan.groups[0].frames[li];
+            engine.upload(slot, &window.planned.frames[li], &fp.rects)?;
+            engine.submit(slot, &fp.rects)?;
             window.jobs[ji].state = LIVE_JOB_IN_FLIGHT;
             slots[slot] = Some(LiveSlotOwner {
                 start: window.start,
@@ -4407,6 +4424,121 @@ fn run_realtime_orchestrator(
         first_window_frames,
         stats,
     ))
+}
+
+// Track the input of the last actual shader refresh for each block. Comparing
+// only consecutive frames would let small changes accumulate without bound.
+fn inter_frame(
+    refs: &mut [Vec<u16>; 2], index: usize, input: &[u16], w: usize, h: usize,
+    block: usize, limit: f64,
+) -> FramePlan {
+    let pixels = w * h;
+    let mut plan = FramePlan {
+        index, rects: Vec::new(), tiles: Vec::new(), warp: None,
+        compute_pixels: 0, reuse_pixels: pixels as u64,
+    };
+    let tile = |x, y, width, height, reference| ReuseTile {
+        x, y, w: width, h: height, dx: 0, dy: 0, dc: 0, gain: 256, reference,
+    };
+    // The producer repeats A at a cut. Output it directly and invalidate
+    // both references, even if the next shot starts in another window.
+    if input.is_empty() {
+        plan.tiles.push(tile(0, 0, w as u32, h as u32, None));
+        refs[0].clear();
+        refs[1].clear();
+        return plan;
+    }
+    let [even, odd] = refs;
+    let (prev, adjacent) = if index % 2 == 0 { (even, odd) } else { (odd, even) };
+    if prev.is_empty() {
+        prev.extend_from_slice(input);
+        plan.rects.push(RectPlan { x: 0, y: 0, w: w as u32, h: h as u32 });
+        plan.compute_pixels = pixels as u64;
+        plan.reuse_pixels = 0;
+        return plan;
+    }
+    let (nx, ny) = (w.div_ceil(block), h.div_ceil(block));
+    let mut dirty = vec![false; nx * ny];
+    let mut use_adjacent = vec![false; nx * ny];
+    for (i, flag) in dirty.iter_mut().enumerate() {
+        let (x, y) = (i % nx * block, i / nx * block);
+        let (x1, y1) = ((x + block).min(w), (y + block).min(h));
+        // Zero-MV prediction cost on the original limited-range samples.
+        // Include chroma-only transitions and retain out-of-range luma.
+        let fits = |reference: &[u16], budget: u64| {
+            let mut sum = 0u64;
+            for plane in 0..3 {
+                let step = if plane == 0 { 2 } else { 4 };
+                for yy in (y..y1).step_by(step) {
+                    let row = plane * pixels + yy * w;
+                    for xx in (x..x1).step_by(step) {
+                        let d = input[row + xx].abs_diff(reference[row + xx]) as u64;
+                        sum += d * d;
+                    }
+                    if sum > budget {
+                        return false;
+                    }
+                }
+            }
+            true
+        };
+        let budget = (limit * ((x1 - x) * (y1 - y)) as f64) as u64;
+        if fits(prev, budget) {
+            continue;
+        }
+        // After motion stops the other phase may already have a fresh
+        // reconstruction. Use a stricter cost bound across phases.
+        if fits(adjacent, budget / 2) {
+            use_adjacent[i] = true;
+            for plane in 0..3 {
+                for row in y..y1 {
+                    let at = plane * pixels + row * w;
+                    prev[at + x..at + x1].copy_from_slice(&adjacent[at + x..at + x1]);
+                }
+            }
+        } else {
+            *flag = true;
+        }
+    }
+    // An empty plan aliases the output two positions earlier.
+    if !dirty.iter().any(|&v| v) && !use_adjacent.iter().any(|&v| v) {
+        return plan;
+    }
+    plan.rects = component_rects(Geometry::default(), &dirty, nx, ny, block, w, h);
+    // Merging can cover extra blocks. Keep those fresh samples as well.
+    for r in &plan.rects {
+        let (x, y) = (r.x as usize, r.y as usize);
+        let (x1, y1) = (x + r.w as usize, y + r.h as usize);
+        for row in (y..y1).step_by(block) {
+            let at = row / block * nx;
+            dirty[at + x / block..at + x1.div_ceil(block)].fill(true);
+        }
+        for plane in 0..3 {
+            for row in y..y1 {
+                let at = plane * pixels + row * w;
+                prev[at + x..at + x1].copy_from_slice(&input[at + x..at + x1]);
+            }
+        }
+    }
+    for (i, &refresh) in dirty.iter().enumerate() {
+        let (x, y) = (i % nx * block, i / nx * block);
+        let (bw, bh) = (block.min(w - x), block.min(h - y));
+        if refresh {
+            plan.compute_pixels += (bw * bh) as u64;
+        } else {
+            let reference = (!use_adjacent[i]).then_some(index - 2);
+            // Mixed references bypass the writer's single-source copy merger.
+            if let Some(last) = plan.tiles.last_mut()
+                && last.reference == reference && last.y == y as u32 && last.x + last.w == x as u32
+            {
+                last.w += bw as u32;
+            } else {
+                plan.tiles.push(tile(x as u32, y as u32, bw as u32, bh as u32, reference));
+            }
+        }
+    }
+    plan.reuse_pixels -= plan.compute_pixels;
+    plan
 }
 
 /// Consume explicit RIFE full-reuse hints. An XREUSE_FULL inserted frame is
@@ -4441,7 +4573,7 @@ fn apply_full_reuse_hints(plan: &mut Plan, flags: &[bool]) {
             && fp.rects[0].w == w && fp.rects[0].h == h { af += 1; }
         cr += fp.rects.len() as u64;
         for r in &fp.rects {
-            let (pw, ph) = patch_dims(r, w, h);
+            let (pw, ph) = Geometry::default().dims(r, w, h);
             phy += pw as u64 * ph as u64;
         }
     }
@@ -4455,47 +4587,47 @@ fn apply_full_reuse_hints(plan: &mut Plan, flags: &[bool]) {
     plan.physical_patch_pixels = phy;
 }
 
-/// Stream RIFE 4.26 Heavy output from the rife-reuse process directly into
-/// STSR's RawWindow queue. The pipe carries Y4M `C444p16`; no intermediate
-/// file or disk round-trip is used.
+/// Stream RIFE output directly into STSR's RawWindow queue (420p10 or 444p16).
 fn run_rife_combo_decode(
     opt: &Args,
     src: &Source,
-    layout: &[(usize, usize)],
+    layout: impl Iterator<Item = (usize, usize)>,
+    mut forecast: Option<forecast::Forecast>,
     raw_tx: &mpsc::SyncSender<Result<RawWindow>>,
+    frame_rx: &mpsc::Receiver<Vec<u16>>,
 ) -> Result<()> {
     let exe = opt
         .rife_combo_exe
         .as_ref()
         .context("--rife-combo needs --rife-combo-exe")?;
     let rife = opt.rife.as_ref().context("--rife-combo needs --rife")?;
-    let combo420 = opt.stsr_shader.is_some()
-        && opt.stsr_hybrid_shader.is_none()
+    let combo420 = opt.stsr_hybrid_shader.is_none()
         && std::env::var_os("RIFE_COMBO_420").is_some();
     let reuse_threshold = std::env::var("RIFE_COMBO_REUSE_THRESHOLD")
         .ok()
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| v.is_finite() && (0.0..=32.0).contains(v))
-        .unwrap_or(2.0);
+        .unwrap_or(opt.rife_reuse_threshold);
     let reuse_block = std::env::var("RIFE_COMBO_REUSE_BLOCK")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|v| (8..=128).contains(v))
-        .unwrap_or(32);
+        .unwrap_or(opt.rife_reuse_block);
     let reuse_halo = std::env::var("RIFE_COMBO_REUSE_HALO")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|v| *v <= 128)
-        .unwrap_or(16);
+        .unwrap_or(opt.rife_reuse_halo);
     let mut cmd = Command::new(exe);
     cmd.args(["--input"])
         .arg(&opt.input)
+        .arg("--adapter").arg(opt.adapter.to_string())
         .args(["--rife"])
         .arg(rife)
         .args(["--factor", "2", "--scene-threshold"])
         .arg(format!("{}", opt.scene_threshold));
-    if std::env::var_os("RIFE_COMBO_FULL").is_some() {
-        cmd.args(["--rife-vk", "--depth", "16"]);
+    if opt.stsr_no_reuse || std::env::var_os("RIFE_COMBO_FULL").is_some() {
+        cmd.args(["--rife-vk", "--depth", if combo420 { "10" } else { "12" }]);
     } else {
         cmd.args(["--rife-reuse", "--rife-vk", "--rife-reuse-block"])
             .arg(reuse_block.to_string())
@@ -4503,7 +4635,7 @@ fn run_rife_combo_decode(
             .arg(reuse_threshold.to_string())
             .arg("--rife-reuse-halo")
             .arg(reuse_halo.to_string())
-            .args(["--depth", if combo420 { "10" } else { "16" }]);
+            .args(["--depth", if combo420 { "10" } else { "12" }]);
     }
     if let Some(seek) = opt.seek {
         cmd.args(["--seek", &format!("{seek}")]);
@@ -4513,6 +4645,12 @@ fn run_rife_combo_decode(
     }
     cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
     cmd.env("RIFE_COMBO_TAGS", "1");
+    if combo420 {
+        cmd.env("RIFE_COMBO_NATIVE_ORIG", "1");
+    }
+    if opt.stsr_rife_inter {
+        cmd.env("RIFE_COMBO_INTER", "1");
+    }
     let mut child = cmd.spawn().with_context(|| {
         format!(
             "spawn RIFE combo producer {}",
@@ -4535,17 +4673,17 @@ fn run_rife_combo_decode(
         );
     } else {
         ensure!(
-            htext.starts_with("YUV4MPEG2") && htext.contains("C444p16"),
-            "RIFE combo producer must emit YUV4MPEG2 C444p16, got: {}",
+            htext.starts_with("YUV4MPEG2") && htext.contains("C444p12"),
+            "RIFE combo producer must emit YUV4MPEG2 C444p12, got: {}",
             htext.trim()
         );
     }
     let pixels = src.w * src.h;
     let payload = if combo420 { pixels * 3 } else { pixels * 3 * 2 };
     let sparse_alias = std::env::var_os("RIFE_COMBO_SPARSE_FRAMES").is_some();
-    let carry_luma = opt.stsr_cross_window
+    let carry_luma = !opt.stsr_rife_inter && (opt.stsr_cross_window
         || opt.stsr_rife_parity
-        || std::env::var_os("STSR_PARITY").is_some();
+        || std::env::var_os("STSR_PARITY").is_some());
     let mut luma_carry: Option<Vec<u16>> = None;
     let mut luma_carry_prev: Option<Vec<u16>> = None;
     let mut produced = 0usize;
@@ -4554,9 +4692,13 @@ fn run_rife_combo_decode(
     let mut hints_full = 0u64;
     let mut hints_recompute = 0u64;
     let mut full_luma_skipped = 0u64;
-    for &(start, want) in layout {
+    let batches = layout.flat_map(|(start, n)| {
+        let (step, limit) = forecast.as_mut().map_or((n, usize::MAX), |f| f.schedule(start, n));
+        (0..n).step_by(step).map(move |i| (start + i, step.min(n - i), limit))
+    });
+    for (start, want, queue_limit) in batches {
         let mut frames: Vec<Vec<u16>> = Vec::with_capacity(want);
-        let mut window_luma: Vec<u16> = Vec::with_capacity(want * pixels);
+        let mut window_luma: Vec<u16> = Vec::with_capacity(if opt.stsr_rife_inter { 0 } else { want * pixels });
         let mut full_flags: Vec<bool> = Vec::with_capacity(want);
         let mut eof = false;
         for _ in 0..want {
@@ -4570,7 +4712,15 @@ fn run_rife_combo_decode(
                 "RIFE combo Y4M frame header missing at output frame {produced}"
             );
             let ftext = String::from_utf8_lossy(&fh);
-            if ftext.contains("KTYPE=ORIG") {
+            let cut = ftext.contains("KTYPE=INTER_CUT");
+            if opt.stsr_rife_inter {
+                ensure!(
+                    if produced % 2 == 0 { ftext.contains("KTYPE=INTER_ORIG") }
+                    else { cut || ftext.contains("KTYPE=XREUSE_RECOMPUTE") || ftext.contains("KTYPE=ORIG") },
+                    "RIFE inter requires a compatible producer at frame {produced}"
+                );
+            }
+            if ftext.contains("KTYPE=ORIG") || ftext.contains("KTYPE=INTER_ORIG") || cut {
                 hints_orig += 1;
             } else if ftext.contains("KTYPE=XREUSE_FULL") {
                 hints_full += 1;
@@ -4588,15 +4738,24 @@ fn run_rife_combo_decode(
                 // The combo protocol is little-endian on both sides. Read the
                 // payload directly into its final u16 storage instead of
                 // allocating a second byte buffer and converting every sample.
-                let mut frame = vec![0u16; words];
+                let mut frame = frame_rx.try_recv().unwrap_or_else(|_| vec![0u16; words]);
                 debug_assert_eq!(payload, frame.len() * 2);
                 reader
                     .read_exact(bytemuck::cast_slice_mut(&mut frame))
                     .with_context(|| {
                         format!("RIFE combo ended inside output frame {produced}")
                     })?;
+                // STSR expects left-aligned samples, Y4M carries right-aligned 12-bit values.
+                if !combo420 {
+                    for v in &mut frame { *v <<= 4; }
+                }
                 frame
             };
+            if opt.stsr_rife_inter {
+                frames.push(if cut || ftext.contains("KTYPE=ORIG") { Vec::new() } else { frame });
+                produced += 1;
+                continue;
+            }
             let frame_luma = if ftext.contains("KTYPE=XREUSE_FULL")
                 && luma_hist.len() >= 2
             {
@@ -4643,6 +4802,7 @@ fn run_rife_combo_decode(
         if raw_tx
             .send(Ok(RawWindow {
                 start,
+                queue_limit,
                 frames,
                 luma,
                 prev_luma,
@@ -4673,10 +4833,18 @@ fn run_rife_combo_decode(
 fn run_windowed(
     opt: &Args,
     source: &Source,
-    weights: Option<&Weights>,
+    model: Option<Model>,
     start_instant: Instant,
 ) -> Result<()> {
     ensure!(opt.stsr, "Windowed planning requires STSR");
+    if opt.stsr_rife_inter {
+        ensure!(
+            opt.stsr_block <= 128 && opt.stsr_shader.is_some() && opt.stsr_hybrid_shader.is_none()
+                && ["RIFE_COMBO_420", "RIFE_COMBO_FULL", "STSR_NATIVE420", "STSR_DYNAMIC_THRESHOLD",
+                    "STSR_THRESHOLD_SCHEDULE"].iter().all(|k| std::env::var_os(k).is_none()),
+            "RIFE inter requires fixed-threshold C444p12 shader reuse and blocks up to 128"
+        );
+    }
     let window = opt.stsr_stream_window;
     let realtime = opt.stsr_realtime;
     let pace_fps = opt
@@ -4693,24 +4861,30 @@ fn run_windowed(
     } else {
         0
     };
-    let preload_target_frames = lookahead_frames;
+    let preload_target_frames = lookahead_frames.min(opt.frames.unwrap_or(u64::MAX) as usize);
     let pixels = source.w * source.h;
     let output_size = pixels * 12;
     let limit = opt.frames.map(|n| n as usize).unwrap_or(usize::MAX);
-    let init_t = Instant::now();
-    let mut engine = match weights {
-        Some(weights) => Some(TextureEngine::new(weights, source.w, source.h, opt.adapter)?),
-        None => None,
-    };
-    let engine_init = init_t.elapsed();
-    let process_start = Instant::now();
-    // Optional fast input path for pure shader reuse: keep FFmpeg at native
-    // 4:2:0 10-bit and expand only frames that actually need shader passes.
-    let combo420 = opt.rife_combo
-        && opt.stsr_shader.is_some()
-        && opt.stsr_hybrid_shader.is_none()
+    let vk_pack = opt.stsr_shader.as_deref().filter(|p| matches!(crate::ext(p).as_str(), "a4kvk" | "stellium"));
+    let combo420 = opt.rife_combo && opt.stsr_hybrid_shader.is_none()
         && std::env::var_os("RIFE_COMBO_420").is_some();
-    let native420 = opt.stsr_shader.is_some()
+    let compact420 = (matches!(model, Some(Model::Compact(_))) || vk_pack.is_some()) && source.left_420p10 && (!opt.rife_combo || combo420)
+        && opt.stsr_hybrid_shader.is_none() && opt.stsr_decode == "software"
+        && (std::env::var_os("STSR_NATIVE420").is_some() || combo420);
+    let init_engine = || -> Result<Option<Box<dyn Engine>>> {
+        let Some(path) = vk_pack else {
+            return model.map(|m| m.open_input(opt, source, compact420)).transpose();
+        };
+        ensure!(compact420, "Vulkan pack requires STSR_NATIVE420=1, software decode and left 420p10 BT.709");
+        let data = fs::read(path)?;
+        let kernel = TextureModel::shader(path, &data)?;
+        TextureEngine::new(kernel, source.w, source.h, opt.adapter, true).map(|e| Some(Box::new(e) as Box<dyn Engine>))
+    };
+    let mut engine = None;
+    let mut engine_init = Duration::ZERO;
+    let process_start = Instant::now();
+    // Keep native 4:2:0 until the GPU reads the requested patches.
+    let native420 = compact420 || opt.stsr_shader.is_some()
         && opt.stsr_hybrid_shader.is_none()
         && (std::env::var_os("STSR_NATIVE420").is_some() || combo420);
     // In-process hardware decode (STSR_FFDEC=1 + d3d11va/auto) hands us P010
@@ -4738,7 +4912,7 @@ fn run_windowed(
     #[cfg(not(windows))]
     let gpu_plan_enabled = false;
     #[cfg(windows)]
-    let mut shader_thread = match &opt.stsr_shader {
+    let mut shader_thread = match opt.stsr_shader.as_ref().filter(|_| vk_pack.is_none()) {
         Some(path) => {
             // Open renderer(s) on a background thread while the decode,
             // planner and writer threads (and FFmpeg) start up; the main loop
@@ -4796,7 +4970,7 @@ fn run_windowed(
     };
     #[cfg(not(windows))]
     ensure!(
-        opt.stsr_hybrid_shader.is_none() && opt.stsr_shader.is_none(),
+        opt.stsr_hybrid_shader.is_none() && (opt.stsr_shader.is_none() || vk_pack.is_some()),
         "Shader reuse requires Windows D3D11"
     );
     eprintln!(
@@ -4805,13 +4979,15 @@ fn run_windowed(
         if limit == usize::MAX { "all".to_string() } else { limit.to_string() },
         opt.stsr_decode,
     );
-    let last = weights.map(|w| w.layers as u32 - 1).unwrap_or(0);
     let pipe_depth = std::env::var("STSR_PIPE_DEPTH")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(1)
         .clamp(1, 4);
     let (raw_tx, raw_rx) = mpsc::sync_channel::<Result<RawWindow>>(pipe_depth);
+    // One 48-frame 1080p luma window is 190 MiB. Retain at most one free
+    // window so a new plan need not fault in that much memory each time.
+    let (luma_tx, luma_rx) = mpsc::sync_channel::<Vec<u16>>(1);
     let (plan_tx, plan_rx) = mpsc::sync_channel::<Result<PlannedWindow>>(pipe_depth);
     let buffer_extra_secs = if realtime {
         std::env::var("STSR_BUFFER_EXTRA_SECS")
@@ -4828,17 +5004,21 @@ fn run_windowed(
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(576)
         .clamp(2, 1024);
-    let buffer_max_frames = if realtime {
+    let normal_frames = if realtime {
         (preload_target_frames
             + realtime::frames_for_window(buffer_extra_secs, pace_fps))
         .clamp(preload_target_frames, buffer_hard_cap.max(preload_target_frames))
     } else {
         0
     };
-    let out_capacity = if realtime {
-        let preload_windows = buffer_max_frames.div_ceil(window).max(1);
-        (preload_windows + 2).clamp(2, 64)
-    } else if pace_fps > 0.0 {
+    let predict = realtime && opt.stsr_rife_inter && opt.input.is_file();
+    let buffer_max_frames = if predict { buffer_hard_cap.max(normal_frames) } else { normal_frames };
+    let out_capacity = if predict {
+        // The frame budget also bounds the number of variable-size batches.
+        buffer_max_frames
+    } else if realtime {
+        (buffer_max_frames.div_ceil(window).max(1) + 2).clamp(2, 64)
+    } else if pace_fps > 0.0 && !compact420 {
         4
     } else {
         std::env::var("STSR_OUT_DEPTH")
@@ -4848,12 +5028,12 @@ fn run_windowed(
             .clamp(1, 12)
     };
     let (out_tx, out_rx) = mpsc::sync_channel::<Result<FinishedWindow>>(out_capacity);
-    let (frame_tx, frame_rx) = mpsc::channel::<Vec<u16>>();
-    // Bounded recycled-output pool for the pure shader pipeline. Excess
+    let (frame_tx, frame_rx) = mpsc::sync_channel::<Vec<u16>>(window);
+    // Bounded recycled-output pool for sparse readback. Excess
     // returned buffers are dropped or reused directly by the writer rather
     // than retained forever in an unbounded channel (the pre-existing
     // unbounded pool grew by tens of GB on long paced runs).
-    let (outbuf_tx, outbuf_rx) = mpsc::sync_channel::<Vec<u8>>(6);
+    let (outbuf_tx, outbuf_rx) = mpsc::sync_channel::<Vec<u8>>(if compact420 { window.min(18) } else { 6 });
     let src = *source;
     let live_buffer = realtime.then(|| {
         Arc::new(LiveBuffer::new(
@@ -4863,11 +5043,9 @@ fn run_windowed(
         ))
     });
     let live_writer = live_buffer.clone();
-    // Only the native-420 pure shader pipeline consumes recycled output
-    // buffers on the main thread. In every other path an unbounded send here
-    // would retain one 25 MB buffer per computed frame until the writer ends,
-    // which is severe on long high-motion real-time runs.
-    let recycle_outputs_to_shader = opt.stsr_shader.is_some();
+    let recycle_outputs = opt.stsr_shader.is_some() || compact420;
+    let queue_depth = std::env::var("STSR_PACE_QUEUE_DEPTH")
+        .ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(8).clamp(2, 480);
     let pace_shared = Arc::new(Mutex::new(PaceStats {
         target_fps: pace_fps,
         ..Default::default()
@@ -4875,27 +5053,26 @@ fn run_windowed(
     let pace_writer = Arc::clone(&pace_shared);
     let (planner_secs, window_count, first_plan, first_window_frames, (decode_secs, write_secs, assemble_secs, warp_secs), aggregates, sched_stats) =
         std::thread::scope(|scope| -> Result<WindowRunTuple> {
-            let decode_handle = scope.spawn(move || -> Result<Duration> {
-                let mut layout: Vec<(usize, usize)> = Vec::new();
-                let mut pos = 0usize;
-                while pos < limit {
-                    let active_window = if pos == 0 && opt.stsr_first_window > 0 {
-                        opt.stsr_first_window
-                    } else {
-                        window
-                    };
-                    let want = active_window.min(limit - pos);
-                    if want == 0 {
-                        break;
+            let forecast = predict.then(|| {
+                let (tx, rx) = mpsc::sync_channel(8);
+                scope.spawn(move || {
+                    if let Err(e) = forecast::preview(opt, pixels, tx)
+                        && e.kind() != io::ErrorKind::UnexpectedEof
+                    {
+                        eprintln!("STSR preview unavailable, using normal reserve: {e}");
                     }
-                    layout.push((pos, want));
-                    pos += want;
-                }
+                });
+                forecast::Forecast::new(rx, pace_fps, preload_target_frames, normal_frames,
+                    buffer_max_frames, process_start)
+            });
+            let decode_handle = scope.spawn(move || -> Result<Duration> {
+                let layout = forecast::windows(limit, opt.stsr_first_window, window);
                 if opt.rife_combo {
                     let t = Instant::now();
-                    run_rife_combo_decode(opt, &src, &layout, &raw_tx)?;
+                    run_rife_combo_decode(opt, &src, layout, forecast, &raw_tx, &frame_rx)?;
                     return Ok(t.elapsed());
                 }
+                let layout: Vec<_> = layout.collect();
                 let workers = std::env::var("STSR_DECODE_WORKERS")
                     .ok()
                     .and_then(|v| v.parse::<usize>().ok())
@@ -4947,16 +5124,16 @@ fn run_windowed(
                             last_y = next_y;
                             (Vec::new(), None, py)
                         } else {
-                            let mut luma = Vec::with_capacity(count * pixels);
+                            let mut luma = luma_rx.try_recv().unwrap_or_default();
+                            luma.clear();
+                            luma.reserve(count * pixels);
                             for frame in &frames {
                                 // Decoder produces limited-range 10-bit Y shifted into
                                 // the 16-bit container. Keep the same 0..1023 code
                                 // domain as the dedicated gray10le planning path.
                                 if native420 {
-                                    luma.extend(frame[..pixels].iter().map(|&v| {
-                                        let c = if p010 { (v >> 6) as i32 } else { v as i32 };
-                                        (((c - 64) * 1023 + 438) / 876).clamp(0, 1023) as u16
-                                    }));
+                                    luma.extend(frame[..pixels].iter().map(|&v|
+                                        expand_luma10(if p010 { v >> 6 } else { v })));
                                 } else {
                                     luma.extend(plan_luma10(frame, pixels));
                                 }
@@ -4973,6 +5150,7 @@ fn run_windowed(
                         if raw_tx
                             .send(Ok(RawWindow {
                                 start,
+                                queue_limit: usize::MAX,
                                 frames,
                                 luma,
                                 prev_luma,
@@ -5032,11 +5210,7 @@ fn run_windowed(
                                     last_luma = Some(if native420 {
                                         frame[..pixels]
                                             .iter()
-                                            .map(|&v| {
-                                                let c = if p010 { (v >> 6) as i32 } else { v as i32 };
-                                                (((c - 64) * 1023 + 438) / 876)
-                                                    .clamp(0, 1023) as u16
-                                            })
+                                            .map(|&v| expand_luma10(if p010 { v >> 6 } else { v }))
                                             .collect()
                                     } else {
                                         plan_luma10(&frame, pixels)
@@ -5066,11 +5240,8 @@ fn run_windowed(
                                     let mut luma = Vec::with_capacity(count * pixels);
                                     for frame in &frames {
                                         if native420 {
-                                            luma.extend(frame[..pixels].iter().map(|&v| {
-                                                let c = if p010 { (v >> 6) as i32 } else { v as i32 };
-                                                (((c - 64) * 1023 + 438) / 876)
-                                                    .clamp(0, 1023) as u16
-                                            }));
+                                            luma.extend(frame[..pixels].iter().map(|&v|
+                                                expand_luma10(if p010 { v >> 6 } else { v })));
                                         } else {
                                             luma.extend(plan_luma10(frame, pixels));
                                         }
@@ -5089,6 +5260,7 @@ fn run_windowed(
                                         oi,
                                         RawWindow {
                                             start,
+                                            queue_limit: usize::MAX,
                                             frames,
                                             luma,
                                             prev_luma,
@@ -5232,16 +5404,28 @@ fn run_windowed(
                 } else {
                     None
                 };
-                #[cfg(not(windows))]
-                let gpu_planner: Option<()> = None;
+                #[cfg(windows)]
                 let mut gpu_fallbacks = 0usize;
+                #[cfg(windows)]
+                let mut inter_refs = [Vec::new(), Vec::new()];
+                // Y sampled at 1/4 density, U and V at 1/16 each, C444p16.
+                #[cfg(windows)]
+                let inter_limit = 65535.0_f64.powi(2) * 0.375
+                    * 10.0_f64.powf(-f64::from(opt.stsr_threshold) / 10.0);
                 for message in raw_rx {
                     let raw = message?;
                     let t = Instant::now();
                     // (effective threshold, units budget, queued frames, heavy flag, plans tried)
                     let mut dynamic_choice: Option<(f32, f64, usize, bool, usize)> = None;
                     #[cfg(windows)]
-                    let plan_res = if let Some(gp) = gpu_planner.as_ref() {
+                    let plan_res = if opt.stsr_rife_inter {
+                        let frames = raw.frames.iter().enumerate().map(|(i, frame)| {
+                            inter_frame(&mut inter_refs, raw.start + i, frame, src.w, src.h,
+                                opt.stsr_block as usize, inter_limit)
+                        }).collect();
+                        finish_window_plan(opt, &src, raw.start, frames, opt.stsr_threshold,
+                            vec![0, raw.frames.len()], Vec::new(), 0)
+                    } else if let Some(gp) = gpu_planner.as_ref() {
                         let r = build_window_plan_gpu(
                             opt,
                             &src,
@@ -5551,7 +5735,12 @@ fn run_windowed(
                             brief
                         );
                     }
-                    let item = PlannedWindow { plan: Arc::new(plan), frames: raw.frames };
+                    if !raw.luma.is_empty() {
+                        let _ = luma_tx.try_send(raw.luma);
+                    }
+                    let item = PlannedWindow {
+                        plan: Arc::new(plan), frames: raw.frames, queue_limit: raw.queue_limit,
+                    };
                     if plan_tx.send(Ok(item)).is_err() {
                         break;
                     }
@@ -5568,14 +5757,8 @@ fn run_windowed(
                 let mut write = Duration::ZERO;
                 let mut gpu_warps = 0u64;
                 let mut cpu_warps = 0u64;
-                let mut gpu_warp = if std::env::var_os("STSR_CPU_WARP").is_some() {
-                    None
-                } else {
-                    GpuWarp::new(opt.adapter, src.w, src.h).ok()
-                };
-                if gpu_warp.is_none() {
-                    eprintln!("STSR GPU affine warp unavailable; using CPU warp fallback");
-                }
+                let mut gpu_warp = None;
+                let mut init_warp = std::env::var_os("STSR_CPU_WARP").is_none();
                 let pace_fps = pace_writer.lock().unwrap().target_fps;
                 let mut pace_origin: Option<Instant> = None;
                 let mut pace_prev: Option<Instant> = None;
@@ -5603,16 +5786,15 @@ fn run_windowed(
                 if pace_fps > 0.0 {
                     if let Some(live) = live_writer.as_ref() {
                         // Inventory preload: start playback as soon as the
-                        // requested number of completed frames is queued. The
-                        // extra safety ceiling only prevents a stalled producer
-                        // from holding startup forever. A slower producer may
-                        // legitimately take much longer than the clip duration
-                        // to accumulate a deep buffer, so this ceiling is generous;
-                        // timing it out is reported and makes underruns visible
-                        // once the clock starts.
+                        // requested number of completed frames is queued. Limit
+                        // the inter path's initial wait to five seconds unless
+                        // the caller explicitly requests a deeper preload.
                         let started = Instant::now();
-                        let deadline = started
-                            + Duration::from_secs_f64(live.preload_secs.max(1.0) + 20.0);
+                        let deadline = if predict && live.preload_secs <= 5.0 {
+                            process_start + Duration::from_secs(5)
+                        } else {
+                            started + Duration::from_secs_f64(live.preload_secs.max(1.0) + 20.0)
+                        };
                         loop {
                             if live.queued_frames() >= live.target_frames {
                                 break;
@@ -5626,8 +5808,6 @@ fn run_windowed(
                         }
                         preload_actual_secs = started.elapsed().as_secs_f64();
                         preload_inventory_frames = live.queued_frames() as u64;
-                    } else if opt.stsr_prebuffer_secs > 0.0 {
-                        std::thread::sleep(Duration::from_secs_f64(opt.stsr_prebuffer_secs));
                     }
                 }
                 // Pacing runs on its own delivery thread so a slow tile
@@ -5636,16 +5816,13 @@ fn run_windowed(
                 // The bounded queue absorbs assembly tails; the delivery thread
                 // stays tiny and keeps the precise timer/priority guarantees.
                 let decoupled_pacer = pace_fps > 0.0;
+                let mut queued_at_secs = Vec::new();
                 let mut deliver_tx: Option<mpsc::SyncSender<Arc<Vec<u8>>>> = None;
                 let mut recycle_rx: Option<mpsc::Receiver<Arc<Vec<u8>>>> = None;
                 let pacer_handle = if decoupled_pacer {
-                    let queue_depth = std::env::var("STSR_PACE_QUEUE_DEPTH")
-                        .ok()
-                        .and_then(|v| v.parse::<usize>().ok())
-                        .unwrap_or(8)
-                        .clamp(2, 32);
                     let (frame_tx, frame_rx) = mpsc::sync_channel::<Arc<Vec<u8>>>(queue_depth);
-                    let (recycle_tx, rx) = mpsc::channel::<Arc<Vec<u8>>>();
+                    let (recycle_tx, rx) = mpsc::sync_channel::<Arc<Vec<u8>>>(8);
+                    let gpu_pool = recycle_outputs.then(|| outbuf_tx.clone());
                     deliver_tx = Some(frame_tx);
                     recycle_rx = Some(rx);
                     let pacer_stats = Arc::clone(&pace_writer);
@@ -5655,6 +5832,9 @@ fn run_windowed(
                     let pre_secs = preload_actual_secs;
                     let pre_frames = preload_inventory_frames;
                     let pre_timeout = preload_timed_out;
+                    let discard = opt.discard;
+                    // Hold delivery only. The assembler must be able to fill the queue.
+                    let play_after = if realtime { 0.0 } else { prebuffer_secs };
                     Some(std::thread::spawn(move || -> Result<Duration> {
                         let _timer_resolution = realtime::TimerResolution::new();
                         let _playback_priority = realtime::PlaybackPriority::new();
@@ -5667,6 +5847,9 @@ fn run_windowed(
                         let mut max_late = 0.0f64;
                         let mut max_delivery_late = 0.0f64;
                         let mut delivered_frames = 0u64;
+                        if play_after > 0.0 {
+                            std::thread::sleep(Duration::from_secs_f64(play_after).saturating_sub(start_instant.elapsed()));
+                        }
                         for frame in frame_rx {
                             pace_next_frame(
                                 fps,
@@ -5681,9 +5864,17 @@ fn run_windowed(
                                 &mut delivered_frames,
                             );
                             let t = Instant::now();
-                            out.write_all(frame.as_slice())?;
+                            if !discard { out.write_all(frame.as_slice())?; }
                             write += t.elapsed();
-                            let _ = recycle_tx.send(frame);
+                            // A stream of computed frames may never call
+                            // take_writer_buffer. Recycle those at delivery.
+                            if let Some(pool) = &gpu_pool {
+                                if let Ok(buf) = Arc::try_unwrap(frame) {
+                                    let _ = pool.try_send(buf);
+                                }
+                            } else {
+                                let _ = recycle_tx.try_send(frame);
+                            }
                         }
                         let t = Instant::now();
                         out.flush()?;
@@ -5707,7 +5898,7 @@ fn run_windowed(
                         stats.max_interval_ms = sorted.last().copied().unwrap_or(0.0);
                         stats.p99_interval_ms = p99;
                         stats.start_latency_secs = origin
-                            .map(|o| o.duration_since(process_start).as_secs_f64())
+                            .map(|o| o.duration_since(start_instant).as_secs_f64())
                             .unwrap_or(0.0);
                         stats.delivery_span_secs = span;
                         stats.preload_actual_secs = pre_secs;
@@ -5725,8 +5916,16 @@ fn run_windowed(
                 let mut prev_from_outputs = false;
                 let mut identity_frames = 0u64;
                 let mut alias_frames = 0u64;
+                let mut updated_frames = 0u64;
+                // With no parity, lookahead or pacing, only the immediately
+                // preceding output can be read by the next causal plan.
+                let causal_only = compact420 && !opt.rife_combo && !realtime && pace_fps == 0.0
+                    && !opt.stsr_cross_reference && !opt.stsr_rife_parity
+                    && std::env::var_os("STSR_PARITY").is_none()
+                    && std::env::var_os("STSR_SKIP_COPY").is_none()
+                    && std::env::var_os("STSR_CROSS_CUT_REUSE").is_none();
                 let mut recent_frames: VecDeque<(usize, Arc<Vec<u8>>)> = VecDeque::new();
-                let return_to_shader = recycle_outputs_to_shader.then_some(&outbuf_tx);
+                let return_to_shader = recycle_outputs.then_some(&outbuf_tx);
                 for message in out_rx {
                     let mut done = message?;
                     if let Some(live) = live_writer.as_ref() {
@@ -5833,6 +6032,13 @@ fn run_windowed(
                     assemble += preassembly_start.elapsed();
                     for fp in &group.frames {
                         let li = fp.index - group.start;
+                        if opt.stsr_rife_inter && let Some(rx) = recycle_rx.as_ref() {
+                            while let Ok(old) = rx.try_recv() {
+                                if let Ok(buf) = Arc::try_unwrap(old) {
+                                    let _ = outbuf_tx.try_send(buf);
+                                }
+                            }
+                        }
                         // A fully reused frame whose tiles all copy with zero
                         // motion and zero DC/gain residual is byte-identical to
                         // the previous output. Write that buffer again instead
@@ -5860,6 +6066,7 @@ fn run_windowed(
                             if let Some(tx) = deliver_tx.as_ref() {
                                 tx.send(prev_arc)
                                     .map_err(|_| anyhow::anyhow!("Paced delivery thread stopped"))?;
+                                queued_at_secs.push(start_instant.elapsed().as_secs_f64());
                             } else {
                                 if pace_fps > 0.0 {
                                     pace_next_frame(
@@ -5876,7 +6083,7 @@ fn run_windowed(
                                     );
                                 }
                                 let tw = Instant::now();
-                                out.write_all(prev_arc.as_slice())?;
+                                if !opt.discard { out.write_all(prev_arc.as_slice())?; }
                                 write += tw.elapsed();
                             }
                             prev2_final = prev_final.clone();
@@ -5888,18 +6095,22 @@ fn run_windowed(
                                     4,
                                     &mut spare,
                                     output_size,
+                                    return_to_shader,
                                 );
                             }
                             identity_frames += 1;
                             continue;
                         }
-                        if fp.warp.is_none() && fp.rects.is_empty() && fp.tiles.is_empty() {
+                        let prev2_identity = fp.index >= 2 && fp.tiles.iter().all(|t|
+                            t.reference == Some(fp.index-2) && t.dx == 0 && t.dy == 0 && t.dc == 0 && t.gain == 256);
+                        if fp.warp.is_none() && fp.rects.is_empty() && prev2_identity {
                             let old_prev = prev_final.take().context("Missing previous frame for alias")?;
                             let old_prev2 = prev2_final.take().context("Missing two-frames-old frame for RIFE alias")?;
                             let alias_frame = Arc::clone(&old_prev2);
                             if let Some(tx) = deliver_tx.as_ref() {
                                 tx.send(Arc::clone(&old_prev2))
                                     .map_err(|_| anyhow::anyhow!("Paced delivery thread stopped"))?;
+                                queued_at_secs.push(start_instant.elapsed().as_secs_f64());
                             } else {
                                 if pace_fps > 0.0 {
                                     pace_next_frame(
@@ -5910,7 +6121,7 @@ fn run_windowed(
                                     );
                                 }
                                 let tw = Instant::now();
-                                out.write_all(old_prev2.as_slice())?;
+                                if !opt.discard { out.write_all(old_prev2.as_slice())?; }
                                 write += tw.elapsed();
                             }
                             prev_final = Some(old_prev2);
@@ -5922,12 +6133,33 @@ fn run_windowed(
                                 4,
                                 &mut spare,
                                 output_size,
+                                return_to_shader,
                             );
                             prev_from_outputs = false;
                             alias_frames += 1;
                             continue;
                         }
                         let t = Instant::now();
+                        if causal_only && deliver_tx.is_none() && fp.warp.is_none()
+                            && !fp.rects.is_empty() && !fp.tiles.is_empty()
+                            && fp.compute_pixels < (pixels / 2) as u64
+                            && fp.tiles.iter().all(|tile| tile.reference.is_none())
+                            && let Some(previous) = prev_final.as_mut()
+                        {
+                            recent_frames.clear();
+                            prev2_final = None;
+                            if let Some(prev) = Arc::get_mut(previous) {
+                                let mut patch = done.outputs[li].take().context("Missing patch output")?;
+                                update_causal_p010(prev, &mut patch, fp, plan.width, plan.height);
+                                let _ = outbuf_tx.try_send(patch);
+                                assemble += t.elapsed();
+                                let tw = Instant::now();
+                                if !opt.discard { out.write_all(prev)?; }
+                                write += tw.elapsed();
+                                updated_frames += 1;
+                                continue;
+                            }
+                        }
                         let (mut frame, preassembled, from_outputs) =
                             if done.hybrid_frames.contains(&fp.index) {
                                 (
@@ -5982,6 +6214,13 @@ fn run_windowed(
                                 .get(&(spec.anchor as usize))
                                 .with_context(|| format!("Missing warp anchor {}", spec.anchor))?;
                             let tw = Instant::now();
+                            if init_warp {
+                                init_warp = false;
+                                gpu_warp = GpuWarp::new(opt.adapter, src.w, src.h).ok();
+                                if gpu_warp.is_none() {
+                                    eprintln!("STSR GPU affine warp unavailable; using CPU warp fallback");
+                                }
+                            }
                             if let Some(gw) = gpu_warp.as_mut() {
                                 if let Err(e) = gw.warp(
                                     spec.anchor as usize,
@@ -6128,7 +6367,7 @@ fn run_windowed(
                         }
                         if deliver_tx.is_none() {
                             let t = Instant::now();
-                            out.write_all(&frame)?;
+                            if !opt.discard { out.write_all(&frame)?; }
                             write += t.elapsed();
                         }
                         let new_frame = Arc::new(frame);
@@ -6138,6 +6377,7 @@ fn run_windowed(
                         if let Some(tx) = deliver_tx.as_ref() {
                             tx.send(Arc::clone(&new_frame))
                                 .map_err(|_| anyhow::anyhow!("Paced delivery thread stopped"))?;
+                            queued_at_secs.push(start_instant.elapsed().as_secs_f64());
                         }
                         retain_recent_frame(
                             &mut recent_frames,
@@ -6146,11 +6386,12 @@ fn run_windowed(
                             4,
                             &mut spare,
                             output_size,
+                            return_to_shader,
                         );
                         if let Some(old) = old {
                             match Arc::try_unwrap(old) {
                                 Ok(old_vec) => {
-                                    if prev_from_outputs && recycle_outputs_to_shader {
+                                    if prev_from_outputs && recycle_outputs {
                                         let _ = outbuf_tx.try_send(old_vec);
                                     } else {
                                         spare = Some(old_vec);
@@ -6174,6 +6415,9 @@ fn run_windowed(
                         );
                     }
                 }
+                if updated_frames > 0 {
+                    eprintln!("STSR writer in-place frames: {updated_frames}");
+                }
                 if gpu_warps + cpu_warps > 0 {
                     eprintln!("STSR window warp backend: gpu={gpu_warps} cpu={cpu_warps}");
                 }
@@ -6189,6 +6433,7 @@ fn run_windowed(
                         .join()
                         .map_err(|_| anyhow::anyhow!("Paced delivery thread panicked"))??;
                     write += paced_write;
+                    pace_writer.lock().unwrap().queued_at_secs = queued_at_secs;
                 } else {
                     let t = Instant::now();
                     out.flush()?;
@@ -6224,6 +6469,10 @@ fn run_windowed(
                 Ok((assemble, warp, write))
             });
 
+            // Decode and plan the first window while Vulkan creates the pipelines.
+            let init_t = Instant::now();
+            engine = init_engine()?;
+            engine_init = init_t.elapsed();
             #[cfg(windows)]
             let pure_shader = match shader_thread.take() {
                 Some(handle) => Some(
@@ -6242,7 +6491,6 @@ fn run_windowed(
                         plan_rx,
                         out_tx,
                         &mut engine,
-                        last,
                         lookahead_frames,
                         live.as_ref(),
                         process_start,
@@ -6309,6 +6557,7 @@ fn run_windowed(
                 let mut window_hybrid_ms = 0.0f64;
                 let mut dynamic_active = false;
                 let main_window_start = Instant::now();
+                #[cfg(windows)]
                 if let Some(renderer) = hybrid_renderer.as_ref() {
                     let policy = std::env::var("STSR_HYBRID_POLICY")
                         .unwrap_or_else(|_| "partial".into());
@@ -6575,6 +6824,22 @@ fn run_windowed(
                 let shader_mode = false;
                 if !shader_mode {
                     let engine = engine.as_mut().context("STSR sparse texture engine missing")?;
+                    // Only the submitted rectangles are valid. The writer fills
+                    // all other pixels from the references in the frame plan.
+                    let readback = |data: &[u8], oi: usize| {
+                        if !compact420 {
+                            return data.to_vec();
+                        }
+                        let mut frame = outbuf_rx.try_recv().unwrap_or_else(|_| vec![0; output_size]);
+                        for r in &group.frames[oi].rects {
+                            p010_block_copy_shift(
+                                &mut frame, data, r.x as usize, r.y as usize,
+                                (r.x + r.w) as usize, (r.y + r.h) as usize,
+                                0, 0, src.w, src.h,
+                            );
+                        }
+                        frame
+                    };
                     let mut queue: VecDeque<usize> = group
                         .frames
                         .iter()
@@ -6590,18 +6855,13 @@ fn run_windowed(
                             if engine.is_pending(slot) {
                                 engine.wait(slot)?;
                                 let oi = slot_owner[slot].take().context("Lost in-flight frame")?;
-                                outputs[oi] = Some(engine.output(slot).to_vec());
+                                outputs[oi] = Some(readback(engine.output(slot), oi));
                                 in_flight -= 1;
                             }
                             queue.pop_front();
                             let fp = &group.frames[li];
-                            let rects: Vec<GpuRect> = fp
-                                .rects
-                                .iter()
-                                .map(|r| GpuRect { x: r.x, y: r.y, w: r.w, h: r.h })
-                                .collect();
-                            engine.upload(slot, &frames_in[li])?;
-                            engine.submit(slot, &rects, last)?;
+                            engine.upload(slot, &frames_in[li], &fp.rects)?;
+                            engine.submit(slot, &fp.rects)?;
                             slot_owner[slot] = Some(li);
                             in_flight += 1;
                             next_slot ^= 1;
@@ -6610,7 +6870,7 @@ fn run_windowed(
                                 if engine.is_pending(slot) {
                                     engine.wait(slot)?;
                                     let oi = slot_owner[slot].take().context("Lost in-flight frame")?;
-                                    outputs[oi] = Some(engine.output(slot).to_vec());
+                                    outputs[oi] = Some(readback(engine.output(slot), oi));
                                     in_flight -= 1;
                                 }
                             }
@@ -6637,16 +6897,19 @@ fn run_windowed(
                         );
                     }
                 }
-                if native420 && shader_mode {
+                if native420 {
                     for f in frames_in {
-                        let _ = frame_tx.send(f);
+                        if !f.is_empty() { let _ = frame_tx.try_send(f); }
                     }
                 } else {
                     drop(frames_in);
                 }
                 let t_send = Instant::now();
                 if let Some(live) = live_buffer.as_ref() {
-                    live.wait_for_room(m);
+                    if !live.wait_for_room(m, planned.queue_limit) {
+                        orchestration_error = Some(anyhow::anyhow!("STSR writer queue stalled"));
+                        break;
+                    }
                     live.add_queued(m);
                 }
                 let sent = out_tx.send(Ok(FinishedWindow {
@@ -6693,7 +6956,13 @@ fn run_windowed(
                 first_plan,
                 first_window_frames,
                 orchestration_error,
-                RealtimeSchedStats::default(),
+                RealtimeSchedStats {
+                    preload_target_frames,
+                    lookahead_frames: if predict {
+                        realtime::frames_for_window(forecast::LOOKAHEAD_SECS, pace_fps)
+                    } else { 0 },
+                    ..Default::default()
+                },
             )
             };
             let decode_res = decode_handle
@@ -6773,8 +7042,9 @@ fn run_windowed(
         );
     }
     if let Some(path) = &opt.stsr_report {
-        let report = serde_json::json!({
+        let mut report = serde_json::json!({
             "mode": "stream_windows",
+            "native420": native420,
             "input": opt.input.to_string_lossy(),
             "width": source.w,
             "height": source.h,
@@ -6782,10 +7052,13 @@ fn run_windowed(
             "window_frames": window,
             "windows": window_count,
             "first_window_frames": first_window_frames,
-            "output_bytes": frames * output_size as u64,
+            "output_bytes": if opt.discard { 0 } else { frames * output_size as u64 },
+            "discard": opt.discard,
+            "engine_matrix_pixels": engine.as_ref().map(|e| e.matrix_pixels()).unwrap_or(0),
             "block": opt.stsr_block,
             "threshold": opt.stsr_threshold,
-            "motion_radius": opt.stsr_motion_radius,
+            "motion_radius": if opt.stsr_rife_inter { 0 } else { opt.stsr_motion_radius },
+            "rife_inter": opt.stsr_rife_inter,
             "warp_interval": opt.stsr_warp_interval,
             "total_pixels": agg.total_pixels,
             "reuse_pixels": agg.reuse_pixels,
@@ -6860,6 +7133,8 @@ fn run_windowed(
                 "preload_actual_secs": pace.preload_actual_secs,
                 "preload_timed_out": pace.preload_timed_out,
                 "buffer_extra_secs": buffer_extra_secs,
+                "forecast_enabled": predict,
+                "normal_capacity_frames": normal_frames,
                 "buffer_capacity_frames": live_buffer.as_ref().map(|b| b.max_frames).unwrap_or(0),
                 "buffer_peak_frames": live_buffer.as_ref().map(|b| b.peak_frames()).unwrap_or(0),
                 "identity_shortcut_under_pacing": true,
@@ -6879,8 +7154,23 @@ fn run_windowed(
             "writer_secs": write_secs.as_secs_f64(),
             "assembler_copy_secs": assemble_secs.as_secs_f64(),
             "affine_warp_secs": warp_secs.as_secs_f64(),
-            "engine_submitted_rects": engine.as_ref().map(|e| e.submitted_rects).unwrap_or(0)
+            "engine_submitted_rects": engine.as_ref().map(|e| e.submitted_rects()).unwrap_or(0),
+            "engine_uploaded_bytes": engine.as_ref().map(|e| e.uploaded_bytes()).unwrap_or(0),
+            "engine_submitted_pixels": engine.as_ref().map(|e| e.submitted_pixels()).unwrap_or(0)
         });
+        if pace_fps > 0.0 {
+            report["realtime"]["queued_at_secs"] = serde_json::to_value(&pace.queued_at_secs)?;
+            let (start, peak, misses) = delivery_inventory(&pace.queued_at_secs, pace.start_latency_secs, pace_fps);
+            report["realtime"]["completed_outputs"] = serde_json::json!({
+                "capacity_including_consumer": queue_depth + 1,
+                "frames_at_start": start, "peak_frames": peak, "grew_after_start": peak > start,
+                "not_ready_at_deadline": misses
+            });
+            if !realtime {
+                report["buffer_capacity_frames"] = (queue_depth + 1).into();
+                report["buffer_peak_frames"] = peak.into();
+            }
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -6937,7 +7227,7 @@ impl WindowAggregate {
     }
 }
 
-pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
+pub fn run(mut opt: Args, source: &Source, start_instant: Instant) -> Result<()> {
     ensure!(
         opt.scale == Some(2) && opt.depth == 10 && opt.p010,
         "STSR requires --scale 2 --depth 10 --p010"
@@ -6950,46 +7240,19 @@ pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
         source.w.is_multiple_of(4) && source.h.is_multiple_of(4),
         "STSR planning expects dimensions divisible by four"
     );
-    // Pure shader reuse plans the same way but never runs the RealESR GPU
-    // kernel, so it does not need a Compact weight pack at all.
-    let weights = if opt.stsr_shader.is_some() {
-        ensure!(
-            opt.stsr_stream_window > 0,
-            "--stsr-shader requires windowed STSR (the whole-clip path is RealESR-only)"
-        );
+    let model = if opt.stsr_shader.is_some() {
+        ensure!(opt.stsr_stream_window > 0, "--stsr-shader requires windowed STSR");
         None
     } else {
-        let model = opt.model.as_ref().context("STSR needs --model")?;
-        let pack = if crate::ext(model) == "compact" {
-            model.clone()
-        } else {
-            compact::key(model)?.with_extension("compact")
-        };
-        ensure!(
-            pack.is_file(),
-            "Missing Compact pack {}; run tools/prepare.py offline first",
-            pack.display()
-        );
-        let data = fs::read(&pack)?;
-        let pack_hash = format!("{:x}", Sha256::digest(&data));
-        ensure!(
-            KNOWN_COMPACT.contains(&pack_hash.as_str()),
-            "STSR requires a verified RealESR AnimeVideoV3 Compact pack"
-        );
-        let weights = Weights::parse(&data, Some(2))?;
-        ensure!(
-            weights.channels == 64
-                && weights.layers == 18
-                && matches!(weights.native, 2 | 4)
-                && weights.scale == 2,
-            "STSR expects a 64-channel 18-layer 2× Compact model"
-        );
-        Some(weights)
+        let model = Model::load(&opt, source)?;
+        opt.sr_geometry = model.geometry();
+        Some(model)
     };
+    let opt = &opt;
     if opt.stsr_stream_window > 0 {
-        return run_windowed(opt, source, weights.as_ref(), start_instant);
+        return run_windowed(opt, source, model, start_instant);
     }
-    let weights = weights.context("STSR whole-clip planning needs a RealESR model (--model)")?;
+    let model = model.context("STSR whole-clip planning needs a single-frame model")?;
     let (plan, preprocess) = if let Some(path) = &opt.stsr_plan_in {
         (load_plan(opt, source, path)?, Duration::ZERO)
     } else {
@@ -7024,14 +7287,13 @@ pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
     let height = plan.height;
     let output_size = width * height * 12;
     let init_t = Instant::now();
-    let mut engine = TextureEngine::new(&weights, width, height, opt.adapter)?;
+    let mut engine = model.open(opt, source)?;
     total.engine_init = init_t.elapsed();
     let process_start = Instant::now();
     eprintln!(
         "STSR stage-2 pipeline: plan_ready=true frames={} compute_frames={} warp_frames={} groups={}",
         frames, plan.compute_frames, plan.warp_frames, plan.groups.len()
     );
-    let last = weights.layers as u32 - 1;
     let (input_tx, input_rx) = mpsc::sync_channel::<Result<(usize, Vec<Vec<u16>>)>>(2);
     let (out_tx, out_rx) = mpsc::sync_channel::<Result<CompletedGroup>>(2);
     let p_decode = Arc::clone(&plan);
@@ -7213,7 +7475,7 @@ pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
                             anchors.insert(fp.index, frame.clone());
                         }
                         let t = Instant::now();
-                        out.write_all(&frame)?;
+                        if !opt.discard { out.write_all(&frame)?; }
                         write += t.elapsed();
                         prev_final = Some(frame);
                     }
@@ -7271,18 +7533,13 @@ pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
                         }
                         queue.pop_front();
                         let fp = &group.frames[li];
-                        let rects: Vec<GpuRect> = fp
-                            .rects
-                            .iter()
-                            .map(|r| GpuRect { x: r.x, y: r.y, w: r.w, h: r.h })
-                            .collect();
                         let other_busy = engine.is_pending(slot ^ 1);
                         let prep_start = Instant::now();
                         let t = Instant::now();
-                        engine.upload(slot, &frames_in[li])?;
+                        engine.upload(slot, &frames_in[li], &fp.rects)?;
                         total.upload += t.elapsed();
                         let t = Instant::now();
-                        engine.submit(slot, &rects, last)?;
+                        engine.submit(slot, &fp.rects)?;
                         total.submit += t.elapsed();
                         if other_busy {
                             total.overlap_jobs += 1;
@@ -7374,7 +7631,7 @@ pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
             "frames": frames,
             "width": width,
             "height": height,
-            "output_bytes": frames as u64 * output_size as u64,
+            "output_bytes": if opt.discard { 0 } else { frames as u64 * output_size as u64 },
             "block": plan.block,
             "threshold": plan.threshold,
             "motion_radius": plan.motion_radius,
@@ -7414,7 +7671,7 @@ pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
             "overlap_jobs": oj,
             "overlap_cpu_prep_secs": op,
             "submitted_frames": total.submitted_frames,
-            "engine_submitted_rects": engine.submitted_rects
+            "engine_submitted_rects": engine.submitted_rects()
         });
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -7427,6 +7684,88 @@ pub fn run(opt: &Args, source: &Source, start_instant: Instant) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_point_luma_expansion_is_exact() {
+        for c in 0..=1023u16 {
+            let expected = (((c as i32 - 64) * 1023 + 438) / 876).clamp(0, 1023) as u16;
+            assert_eq!(expand_luma10(c), expected, "code {c}");
+        }
+    }
+
+    #[test]
+    fn motion_ties_keep_first_legal_vector_and_signed_dc() {
+        let a = vec![100u16; 48 * 48];
+        let b = vec![104u16; 48 * 48];
+        let ca = vec![100u16; 12 * 12];
+        let cb = vec![104u16; 12 * 12];
+        for (origin, expected) in [(0, 0), (16, -9)] {
+            let (x, y, _, residual) = best_motion(&a, &b, &ca, &cb, 48, 48, 12, 12,
+                origin, origin, origin + 16, origin + 16, 9).unwrap();
+            assert_eq!((x, y, residual), (expected, expected, -1024));
+        }
+    }
+
+    #[test]
+    fn sparse_update_preserves_overlapping_motion_and_clean_islands() {
+        let (w, h) = (16, 4);
+        let original: Vec<u16> = (0..12 * w * h / 2).map(|i| (i as u16) << 6).collect();
+        let mut prev = bytemuck::cast_slice(&original).to_vec();
+        let mut patch = vec![0; prev.len()];
+        let mut expected = patch.clone();
+        let tile = |x, dx, dc| ReuseTile {
+            x, y: 0, w: 4, h: 4, dx, dy: 0, dc, gain: 256, reference: None,
+        };
+        let fp = FramePlan {
+            index: 1, rects: vec![RectPlan { x: 6, y: 0, w: 10, h: 4 }],
+            tiles: vec![tile(0, 4, 1), tile(4, -4, -2), tile(8, 0, 0)],
+            warp: None, compute_pixels: 16, reuse_pixels: 48,
+        };
+        apply_tiles_p010(&mut expected, &prev, &merge_tile_copies(&fp.tiles), &fp.tiles, w, h);
+        update_causal_p010(&mut prev, &mut patch, &fp, w, h);
+        assert_eq!(prev, expected);
+    }
+
+    #[test]
+    fn sampled_cuts_reject_flashes_and_preserve_scene_boundaries() {
+        let levels = [64, 800, 64, 64, 800, 800];
+        let mut luma = vec![0; levels.len() * 32 * 20];
+        for (frame, level) in luma.chunks_exact_mut(32 * 20).zip(levels) {
+            for y in (0..20).step_by(4) {
+                for x in (0..32).step_by(4) {
+                    frame[y * 32 + x] = level;
+                }
+            }
+        }
+        let (coarse, w, h) = make_coarse_sampled(&luma, levels.len(), 32, 20);
+        assert_eq!(detect_cuts_coarse(&coarse, levels.len(), w, h), [0, 4, 6]);
+        assert_eq!(detect_cuts_coarse(&[0, 96, 193], 3, 1, 1), [0, 2, 3]);
+    }
+
+    #[test]
+    fn inter_tracks_refreshes_across_parity_and_cuts() {
+        let mut refs = [Vec::new(), Vec::new()];
+        let mut a = vec![12000; 64 * 32 * 3];
+        let b = vec![32000; a.len()];
+        let mut step = |i, f: &[u16]| inter_frame(&mut refs, i, f, 64, 32, 16, 10000.0);
+        assert_eq!(step(0, &a).compute_pixels, 2048);
+        assert_eq!(step(1, &b).compute_pixels, 2048);
+        // Repeated small changes must eventually exceed the stored anchor.
+        a.fill(12100);
+        assert!(step(2, &a).rects.is_empty());
+        assert!(step(3, &b).rects.is_empty());
+        a.fill(12200);
+        assert_eq!(step(4, &a).compute_pixels, 2048);
+        let held = step(5, &a);
+        assert!(held.rects.is_empty() && !held.tiles.is_empty());
+        assert!(held.tiles.iter().all(|tile| tile.reference.is_none()));
+        assert!(step(6, &a).tiles.is_empty());
+        assert!(step(7, &[]).tiles[0].reference.is_none());
+        assert_eq!(step(8, &a).compute_pixels, 2048);
+        assert_eq!(step(9, &a).compute_pixels, 2048);
+        a[2048..].fill(60000);
+        assert_eq!(step(10, &a).compute_pixels, 2048);
+    }
 
     #[test]
     fn integer_zoom_gate_requires_exact_half_scale_integer_shift() {
@@ -7527,7 +7866,7 @@ mod tests {
         }
         let coarse = vec![0u16; 4 * 2 * 2];
         let (plans, refs) =
-            plan_future_cross_shot(&luma, &coarse, w, h, 2, 2, 4, 18.0, 4, 0, 4, 0);
+            plan_future_cross_shot(Geometry::default(), &luma, &coarse, w, h, 2, 2, 4, 18.0, 4, 0, 4, 0);
         assert_eq!(refs, 3);
         assert_eq!(plans[3].tiles.len(), 0);
         assert_eq!(plans[3].compute_pixels, pixels as u64);

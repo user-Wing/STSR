@@ -1,20 +1,24 @@
 #version 460
-// Real-ESRGAN Compact 64-channel sparse texture path. One validated rectangular
+// Compact 32/64-channel sparse texture path. One validated rectangular
 // patch is evaluated in-place on full-frame buffers; no model or approximation.
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_KHR_cooperative_matrix : require
 #extension GL_KHR_memory_scope_semantics : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
 
 #define S float16_t
 #define IO uint16_t
-#define CH 64
+#define VECTORS (CH / 4)
 
+#ifndef ANIME
 layout(std430, binding=0) readonly buffer X { S x[]; };
 layout(std430, binding=1) readonly buffer W { S w[]; };
 layout(std430, binding=2) writeonly buffer Y { S y[]; };
 layout(std430, binding=3) readonly buffer P { float p[]; };
+#endif
 layout(std430, binding=4) readonly buffer InputFrame { IO src[]; };
 layout(std430, binding=5) writeonly buffer OutputFrame { uint dst[]; };
 layout(push_constant) uniform Plan {
@@ -23,6 +27,19 @@ layout(push_constant) uniform Plan {
     uint outX, outY, outW, outH;
     uint validOffX, validOffY, validW, validH;
 } pc;
+
+// Match the streaming left-sited 420p10 -> 444p16 conversion. Keep the
+// horizontal half-sample and vertical quarter-sample until expansion.
+uint horizontal(uint offset, uint x, uint y) {
+    uint i = offset + y * (pc.inStride / 2) + x / 2;
+    uint a = uint(src[i]);
+    if ((x & 1u) == 0u || x + 1 == pc.inStride) return 2 * a;
+    return a + uint(src[i + 1]);
+}
+uint chroma(uint offset, uint x, uint y, uint h) {
+    uint other = (y & 1u) == 0u ? max(y / 2, 1u) - 1 : min(y / 2 + 1, h / 2 - 1);
+    return (3 * horizontal(offset, x, y / 2) + horizontal(offset, x, other)) * 8;
+}
 
 vec3 rgb(ivec2 at) {
     if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(pc.width, pc.height))))
@@ -34,7 +51,14 @@ vec3 rgb(ivec2 at) {
         return vec3(0);
     uint j = uint(global.y) * pc.inStride + uint(global.x);
     uint size = pc.inPlane;
-    vec3 value = vec3(src[j], src[j + size], src[j + size * 2]);
+    vec3 value;
+    if ((pc.clipInput & 2u) != 0u) {
+        uvec2 q = uvec2(global);
+        value = vec3(uint(src[j]) * 64, chroma(size, q.x, q.y, globalH),
+                     chroma(size + size / 4, q.x, q.y, globalH));
+    } else {
+        value = vec3(src[j], src[j + size], src[j + size * 2]);
+    }
     vec3 z = (value - vec3(4096., 32768., 32768.)) / vec3(56064., 57344., 57344.);
     value = vec3(z.x + 1.5748 * z.z,
                  z.x - .18732427 * z.y - .46812427 * z.z,
@@ -42,15 +66,17 @@ vec3 rgb(ivec2 at) {
     return (pc.clipInput & 1u) != 0u ? clamp(value, 0., 1.) : value;
 }
 
-#if defined(CLEAR)
+#if defined(ANIME)
+#include "anime4k.glsl"
+#elif defined(CLEAR)
 // Clear only the zero-padding ring of a feature buffer. Varying patch sizes
 // otherwise leave stale interior samples in the next patch's ring.
 layout(local_size_x=64) in;
 void main() {
     uint stride = pc.width + 2;
-    uint row = stride * 64;
+    uint row = stride * CH;
     uint top = row * 2;
-    uint side = pc.height * 64;
+    uint side = pc.height * CH;
     uint t = gl_GlobalInvocationID.x;
     if (t >= top + 2 * side) return;
     uint at;
@@ -62,20 +88,26 @@ void main() {
         uint q = t - top;
         uint half_ = q / side;
         uint r = q - half_ * side;
-        uint yy = 1 + r / 64;
-        uint cc = r - (r / 64) * 64;
-        at = (yy * stride + (half_ == 0 ? 0 : pc.width + 1)) * 64 + cc;
+        uint yy = 1 + r / CH;
+        uint cc = r % CH;
+        at = (yy * stride + (half_ == 0 ? 0 : pc.width + 1)) * CH + cc;
     }
+#if CH == 320
+    if (pc.layer == 1) {
+        uint c = at % CH;
+        at = (at / CH) * 16 + (c & 15u) + (c & ~15u) * stride * (pc.height + 2);
+    }
+#endif
     y[at] = S(0.0);
 }
 #elif defined(HEAD)
 // First layer: gather the RGB patch through shared memory and write HWC features.
-layout(local_size_x=16, local_size_y=16) in;
+layout(local_size_x=16, local_size_y=VECTORS) in;
 shared vec3 patchRgb[54];
 void main() {
     uint t = gl_LocalInvocationIndex, r = gl_WorkGroupID.y;
-    uint col = gl_WorkGroupID.x * 16 + t / 16, stride = pc.width + 2;
-    uint c = (t % 16) * 4;
+    uint col = gl_WorkGroupID.x * 16 + t / VECTORS, stride = pc.width + 2;
+    uint c = (t % VECTORS) * 4;
     if (t < 54)
         patchRgb[t] = rgb(ivec2(int(gl_WorkGroupID.x * 16 + t % 18) - 1,
                                int(r + t / 18) - 1));
@@ -84,7 +116,7 @@ void main() {
     uint param = pc.layer * 32 * CH + c;
     vec4 acc = vec4(p[param], p[param + 1], p[param + 2], p[param + 3]);
     for (uint k = 0; k < 9; k++) {
-        vec3 a = patchRgb[t / 16 + k % 3 + 18 * (k / 3)];
+        vec3 a = patchRgb[t / VECTORS + k % 3 + 18 * (k / 3)];
         for (uint i = 0; i < 3; i++) {
             float b = a[i];
             uint idx = ((pc.layer * 9 + k) * CH + i) * CH + c;
@@ -138,9 +170,19 @@ void main() {
         if (pos.x >= pc.validW || pos.y >= pc.validH) return;
         ivec2 q = ivec2(pc.validOffX + pos.x, pc.validOffY + pos.y);
         vec3 base = rgb(q);
-        uint at = ((q.y + 1) * (pc.width + 2) + q.x + 1) * 64;
+        uint at = ((q.y + 1) * (pc.width + 2) + q.x + 1) * CH;
+#if CH == 16
+        // Stellium's residual is over bilinear RGB, align_corners=false.
+        for (int k = 0; k < 4; k++) {
+            ivec2 n = clamp(q + ivec2(k % 2, k / 2) * 2 - 1, ivec2(0),
+                            ivec2(pc.width, pc.height) - 1);
+            vec3 skip = (9. * base + 3. * (rgb(ivec2(n.x, q.y)) + rgb(ivec2(q.x, n.y))) + rgb(n)) / 16.;
+            value[k] = code(clamp(skip + vec3(x[at+k], x[at+k+4], x[at+k+8]), 0., 1.));
+        }
+#else
         for (uint k = 0; k < 4; k++)
             value[k] = code(base + vec3(x[at + k], x[at + k + 4], x[at + k + 8]));
+#endif
     } else {
     // Every invocation participates in the shared-memory barrier, including
     // partial workgroups at the right and bottom valid-region edges.

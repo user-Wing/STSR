@@ -1,9 +1,9 @@
-"""Offline export RIFE 4.26 Heavy / 4.26 weights to the native Vulkan binary format.
+"""Offline export RIFE 4.26 Heavy / 4.26 / 4.25 weights to the native Vulkan binary format.
 
 Header (little endian):
   magic  b"RIFEVK02"
   u32 version = 1
-  u32 variant (0 = Heavy: F=16, 1 = 4.26: F=4)
+  u32 variant (0 = Heavy: F=16, 1 = 4.26 / 4.25: F=4)
   u32 nweight_f16
   u32 nparam_f32
   f16 weights[nweight_f16]   ([kh,kw,in,out] per conv / deconv, export order)
@@ -38,8 +38,10 @@ def main():
     args = ap.parse_args()
     heavy = "heavy" in args.weights.name.lower()
     f = 16 if heavy else 4
-    if args.weights.name.lower() not in ("rife4.26.heavy.pkl", "rife4.26.pkl"):
+    if args.weights.name.lower() not in ("rife4.26.heavy.pkl", "rife4.26.pkl", "rife4.25.pkl"):
         raise SystemExit(f"Unsupported RIFE weights: {args.weights.name}")
+    if args.weights.name.lower() == "rife4.25.pkl" and args.out is None:
+        args.out = args.weights.with_suffix(".vksr")
     w = torch.load(args.weights, map_location="cpu", weights_only=True)
     weights = []
     params = []
@@ -83,7 +85,7 @@ def main():
         fh.write(struct.pack("<IIII", 1, 0 if heavy else 1, wa.size, pa.size))
         fh.write(wa.tobytes())
         fh.write(pa.tobytes())
-    print(f"variant={'heavy' if heavy else '4.26'} F={f} weights_f16={wa.size} params_f32={pa.size} bytes={out.stat().st_size} -> {out}")
+    print(f"variant={args.weights.stem} F={f} weights_f16={wa.size} params_f32={pa.size} bytes={out.stat().st_size} -> {out}")
 
 
 if __name__ == "__main__":

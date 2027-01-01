@@ -131,6 +131,32 @@ def cache():
     return Path(os.environ.get("FUI_WEIGHT_CACHE") or Path(__file__).resolve().parents[1] / "cache/weights")
 
 
+def pack_anime4k(src):
+    """Extract Mode A's restore and upscale CNNs for the fixed 2x Vulkan path."""
+    digest = identity(src)
+    if digest != "27264a412fbebf203253f280d39acc4cacd42be58bc01d0cf719d61dd6d12adf":
+        raise ValueError("unrecognized Anime4K Mode A shader")
+    passes = src.read_text(encoding="utf-8-sig").split("//!HOOK ")[1:]
+    data = []
+    # Statistics, depth-to-space and PREKERNEL are implemented in the shader.
+    # At exactly 2x the later scale-dependent CNN does not execute.
+    for i in range(3, 37):
+        stage = passes[i]
+        matrices = re.findall(r"mat4\(([^)]+)\)\s*\*", stage)
+        count = 9 if i in (3, 4, 20, 21) else 28 if i in (19, 34, 35, 36) else 36
+        if len(matrices) != count:
+            raise ValueError(f"unexpected Anime4K pass {i}")
+        bias = re.search(r"result \+= vec4\(([^)]+)\)", stage)[1]
+        data.extend(np.fromstring(s, sep=",", dtype=np.float32) for s in [*matrices, bias])
+    packed = np.concatenate(data).astype("<f2")
+    if packed.size != 4370 * 4 or not np.isfinite(packed).all():
+        raise ValueError("invalid Anime4K weights")
+    out = cache() / (digest + ".a4kvk")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(packed.tobytes())
+    print(src.name, "Vulkan", out)
+
+
 def pack(src, layers, dst, clip):
     n = len(layers)
     scale = math.isqrt(len(layers[-1][1]) // 3)
@@ -162,6 +188,8 @@ def pack(src, layers, dst, clip):
 
 def prepare(src):
     ext = src.suffix.lower()
+    if src.name.lower() == "anime4k-mode-a.glsl":
+        return pack_anime4k(src)
     if src.name.lower().startswith("apisr"):
         raise ValueError("APISR excluded")
     if ext == ".pth":

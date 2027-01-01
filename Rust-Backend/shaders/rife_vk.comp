@@ -4,7 +4,7 @@
 #extension GL_EXT_control_flow_attributes : enable
 
 // Native Vulkan RIFE 4.26 Heavy kernels.
-// Features and weights are f16 HWC; convolutions accumulate in f32.
+// Features and weights are f16 HWC; optional f16 dot products reduce to f32.
 
 #if defined(K_CONV1) || defined(K_CONV2)
 #ifdef K_CONV1
@@ -38,6 +38,11 @@ void main() {
     vec4 acc[4];
     [[unroll]] for (int r = 0; r < 4; r++) acc[r] = vec4(0.0);
     for (uint cb = 0; cb < Cin; cb += 16) {
+#ifdef FP16_PARTIAL
+        // Limit each half-precision partial sum to 3x3x16 products.
+        f16vec4 partial[4];
+        [[unroll]] for (int r = 0; r < 4; r++) partial[r] = f16vec4(0.);
+#endif
         for (uint idx = tid; idx < uint(SXEL); idx += 256u) {
             uint ci = idx & 15u;
             uint pix = idx >> 4;
@@ -84,13 +89,24 @@ void main() {
             uint s3 = ((py3 * STEP + ky) * IW + (px3 * STEP + kx)) * 16u;
             [[unroll]] for (uint ci = 0; ci < 16; ci++) {
                 if (cb + ci >= Cin) break;
+#ifdef FP16_PARTIAL
+                f16vec4 wv = sw4[(k * 16u + ci) * 8u + g];
+                partial[0] += sx[s0 + ci] * wv;
+                partial[1] += sx[s1 + ci] * wv;
+                partial[2] += sx[s2 + ci] * wv;
+                partial[3] += sx[s3 + ci] * wv;
+#else
                 vec4 wv = vec4(sw4[(k * 16u + ci) * 8u + g]);
                 acc[0] += float(sx[s0 + ci]) * wv;
                 acc[1] += float(sx[s1 + ci]) * wv;
                 acc[2] += float(sx[s2 + ci]) * wv;
                 acc[3] += float(sx[s3 + ci]) * wv;
+#endif
             }
         }
+#ifdef FP16_PARTIAL
+        [[unroll]] for (int r = 0; r < 4; r++) acc[r] += vec4(partial[r]);
+#endif
         barrier();
     }
     [[unroll]] for (int r = 0; r < 4; r++) {
@@ -221,48 +237,38 @@ void main() {
 #elif defined(K_PS)
 layout(local_size_x=64) in;
 layout(std430,binding=0) readonly buffer X { float16_t x[]; };
-layout(std430,binding=1) readonly buffer WT { float16_t w[]; };
+layout(std430,binding=1) readonly buffer WT { f16vec4 w[]; };
 layout(std430,binding=2) readonly buffer P { float p[]; };
 layout(std430,binding=3) writeonly buffer Y { float16_t y[]; };
 layout(push_constant) uniform PC { uint out_w, out_h, cin, w_off, p_off; };
 void main() {
-    uint lane = gl_LocalInvocationID.x;
-    uint p_local = lane >> 4;
-    uint c13 = lane & 15u;
-    if (c13 >= 13u) return;
+    // The four pixel-shuffle phases share one input footprint and consecutive
+    // weights. Keep the scalar convolution order in each FP32 accumulator.
+    uint index = gl_GlobalInvocationID.x;
+    uint c = index & 15u;
+    uint pos = index >> 4;
+    if (c >= 13u || pos >= out_w * out_h / 4u) return;
+    uint ox = pos % (out_w / 2u);
+    uint oy = pos / (out_w / 2u);
     uint sw = out_w / 4u;
     uint sh = out_h / 4u;
-    uint total = out_w * out_h;
-    uint gid = gl_WorkGroupID.x;
-    for (uint it = 0; it < 8u; it++) {
-        uint px = (gid * 8u + it) * 4u + p_local;
-        if (px >= total) break;
-        uint gx = px % out_w;
-        uint gy = px / out_w;
-        uint ox = gx >> 1;
-        uint oy = gy >> 1;
-        uint py = gy & 1u;
-        uint pxs = gx & 1u;
-        uint co = c13 * 4u + py * 2u + pxs;
-        float acc = 0.0;
-        uint ky0 = (oy + 1u) & 1u;
-        uint kx0 = (ox + 1u) & 1u;
-        for (uint my = 0; my < 2; my++) {
-            uint ky = ky0 + 2u * my;
-            int iy = (int(oy) + 1 - int(ky)) / 2;
-            if (iy < 0 || iy >= int(sh)) continue;
-            for (uint mx = 0; mx < 2; mx++) {
-                uint kx = kx0 + 2u * mx;
-                int ix = (int(ox) + 1 - int(kx)) / 2;
-                if (ix < 0 || ix >= int(sw)) continue;
-                for (uint ci = 0; ci < cin; ci++) {
-                    float xv = float(x[(uint(iy) * sw + uint(ix)) * cin + ci]);
-                    acc += xv * float(w[w_off + (((ky * 4u + kx) * cin + ci) * 52u) + co]);
-                }
+    vec4 acc = vec4(0.);
+    for (uint ky = (oy + 1u) & 1u; ky < 4; ky += 2) {
+        int iy = (int(oy) + 1 - int(ky)) / 2;
+        if (iy < 0 || iy >= int(sh)) continue;
+        for (uint kx = (ox + 1u) & 1u; kx < 4; kx += 2) {
+            int ix = (int(ox) + 1 - int(kx)) / 2;
+            if (ix < 0 || ix >= int(sw)) continue;
+            uint xb = (uint(iy) * sw + uint(ix)) * cin;
+            uint wb = w_off / 4u + (ky * 4u + kx) * cin * 13u + c;
+            for (uint ci = 0; ci < cin; ci++) {
+                acc += float(x[xb + ci]) * vec4(w[wb + ci * 13u]);
             }
         }
-        y[px * 13u + c13] = float16_t(acc + p[p_off + co]);
     }
+    uint dst = (2u * oy * out_w + 2u * ox) * 13u + c;
+    [[unroll]] for (uint i = 0; i < 4; i++)
+        y[dst + ((i / 2u) * out_w + (i & 1u)) * 13u] = float16_t(acc[i] + p[p_off + c * 4u + i]);
 }
 
 #elif defined(K_RESIZE)

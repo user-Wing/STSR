@@ -1,0 +1,26 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) readonly buffer X {float x[];};
+layout(binding=1,std430) readonly buffer W {uint w[];};
+layout(binding=2,std430) readonly buffer B {float bias[];};
+layout(binding=3,std430) writeonly buffer Y {float y[];};
+layout(push_constant) uniform Params {uint rows,cols,depth,bf16;layout(offset=28) uint first;};
+shared float a[8][8],b[8][8];
+void main(){
+ uint i=gl_GlobalInvocationID.y+first,j=gl_GlobalInvocationID.x;
+ uint r=gl_LocalInvocationID.y,c=gl_LocalInvocationID.x;
+ float acc=0.;
+ for(uint k=0;k<depth;k+=8){
+   uint t=(gl_WorkGroupID.x*8+r)*depth+k+c;
+   a[r][c]=(i<rows&&k+c<depth)?x[i*depth+k+c]:0.;
+   b[r][c]=0.;
+   if(gl_WorkGroupID.x*8+r<cols&&k+c<depth){
+     uint bits=bf16!=0?((w[t/2]>>((t%2)*16))<<16):w[t];
+     b[r][c]=uintBitsToFloat(bits);
+   }
+   barrier();
+   for(int z=0;z<8;z++) acc+=a[r][z]*b[c][z];
+   barrier();
+ }
+ if(i<rows&&j<cols)y[i*cols+j]=acc+bias[j];
+}

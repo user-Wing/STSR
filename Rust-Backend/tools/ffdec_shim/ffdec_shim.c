@@ -106,9 +106,11 @@ SHAPI ShDec *shdec_open(const char *path, double start_sec, int hw, int threads)
         sh_error(d, AVERROR(ENOMEM), "alloc packet/frame");
         goto fail;
     }
-    d->start_ts = 0;
+    d->start_ts = AV_NOPTS_VALUE;
     if (start_sec > 0.0 && st->time_base.den > 0) {
         int64_t us = (int64_t)llround(start_sec * 1000000.0);
+        // FFmpeg input -ss is relative to the container's presentation start.
+        if (d->fmt->start_time != AV_NOPTS_VALUE) us += d->fmt->start_time;
         AVRational tb = st->time_base;
         d->start_ts = av_rescale_q(us, (AVRational){1, 1000000}, tb);
         ret = av_seek_frame(d->fmt, d->stream, d->start_ts, AVSEEK_FLAG_BACKWARD);
@@ -132,7 +134,7 @@ SHAPI int shdec_next(ShDec *d, ShFrame *out) {
             int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE
                              ? f->best_effort_timestamp
                              : f->pts;
-            if (d->start_ts > 0 && ts != AV_NOPTS_VALUE && ts < d->start_ts) {
+            if (d->start_ts != AV_NOPTS_VALUE && ts != AV_NOPTS_VALUE && ts < d->start_ts) {
                 av_frame_unref(f);
                 continue;
             }

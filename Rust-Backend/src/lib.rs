@@ -1,6 +1,8 @@
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 mod compact;
+mod managed;
+pub mod sr_pack;
 #[cfg(windows)]
 mod sequence;
 mod graphs;
@@ -21,6 +23,10 @@ mod video;
 mod vsp;
 pub mod vulkan;
 mod rife_reuse;
+mod reuse;
+use reuse::scene_cut;
+pub use vulkan::temporal::Temporal;
+use vulkan::temporal::Tiled;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, ValueEnum};
@@ -48,6 +54,9 @@ enum Precision {
 }
 
 #[derive(Parser, Debug)]
+#[cfg_attr(windows, command(group(
+    clap::ArgGroup::new("nvenc_input").args(["model", "rife"]).multiple(true)
+)))]
 #[command(
     version,
     about = "Stream high-depth video to stdout (Y4M by default). All diagnostics go to stderr."
@@ -55,17 +64,19 @@ enum Precision {
 pub struct Args {
     #[arg(long)]
     input: PathBuf,
+    /// Super-resolution model, including BasicVSR++ or SeedVR2 (.vksr or .tvk).
     #[arg(long)]
     model: Option<PathBuf>,
     /// JSON list of [start_frame, model_path_or_null], null selects Lanczos 2x.
-    #[arg(long, conflicts_with_all=["model","lanczos","seek","frames","tile","scale","av1_nvenc","p010","y412","linalg"])]
+    #[arg(long, conflicts_with_all=["model","lanczos","seek","frames","tile","scale","p010"])]
+    #[cfg_attr(windows, arg(conflicts_with_all=["av1_nvenc","y412","linalg"]))]
     sequence: Option<String>,
     #[arg(long, conflicts_with_all=["model","scale","rife"])]
     lanczos: bool,
+    /// RIFE model or GMFSS / GIMM-VFI graph (.vksr or .tvk, factor 2).
     #[arg(long)]
     rife: Option<PathBuf>,
-    /// Use the native Vulkan RIFE engine (f16 weights/features, f32 accumulation)
-    /// instead of the ORT DirectML graph. Currently supports RIFE 4.26 Heavy.
+    /// Use native Vulkan RIFE 4.25/4.26 (FP16 weights/features, FP32 accumulation).
     #[arg(long)]
     rife_vk: bool,
     #[arg(long)]
@@ -80,9 +91,21 @@ pub struct Args {
     precision: Precision,
     #[arg(long)]
     tile: Option<usize>,
+    /// 2x Vulkan Compact model for SeedVR2 STSR (default: MoeSR-50K).
+    #[arg(long, requires_all = ["stsr","model"])]
+    stsr_base: Option<PathBuf>,
+    /// Use STSR with a bilinear base, without SeedVR2 content bypass.
+    #[arg(long, requires_all = ["stsr","model"], conflicts_with = "stsr_base")]
+    seed_no_base: bool,
+    /// Do not cache packed nonresident SeedVR2 matrices in a second host buffer.
+    #[arg(long, requires = "model")]
+    seed_no_host_cache: bool,
+    /// Optional narrower GMFSS graph for spatially confined motion.
+    #[arg(long, requires_all = ["stsr","rife"])]
+    stsr_region: Option<PathBuf>,
     #[arg(long, default_value_t = 0)]
     adapter: usize,
-    /// Cut threshold for RIFE and recurrent AnimeSR, 0..1.
+    /// Cut threshold for interpolation, recurrent AnimeSR and STSR, 0..1.
     #[arg(long, default_value_t = 0.32)]
     scene_threshold: f32,
     /// Use ordinary Vulkan compute or the original shader without the VSP package.
@@ -93,16 +116,15 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["plain","rife","tile"])]
     linalg: bool,
     /// Raw P010LE, center-sited chroma, no Y4M header.
-    #[cfg(windows)]
-    #[arg(long, conflicts_with_all = ["preview_file","plain","tile"])]
+    #[arg(long, conflicts_with = "preview_file")]
     p010: bool,
     /// Raw 12-bit Y412 (U,Y,V,A in high bits), no Y4M header.
-    #[cfg(windows)]
-    #[arg(long, requires = "model", conflicts_with_all = ["p010","av1_nvenc","preview_file","rife","plain","tile"])]
+    #[arg(long, conflicts_with_all = ["preview_file","plain","tile","hdr_peak"])]
+    #[cfg_attr(windows, arg(conflicts_with_all = ["p010","av1_nvenc"]))]
     y412: bool,
     /// Send 10-bit P010 to FFmpeg av1_nvenc on GPU. Outputs IVF on stdout.
     #[cfg(windows)]
-    #[arg(long, requires = "model", conflicts_with_all = ["p010","preview_file","plain","tile"])]
+    #[arg(long, requires = "nvenc_input", conflicts_with_all = ["p010","preview_file","plain","tile","lanczos"])]
     av1_nvenc: bool,
     #[cfg(windows)]
     #[arg(long, requires = "av1_nvenc", default_value_t=4, value_parser=clap::value_parser!(u8).range(1..=7))]
@@ -114,7 +136,8 @@ pub struct Args {
     #[arg(long, value_parser=clap::value_parser!(u16).range(400..=2000))]
     hdr_peak: Option<u16>,
     /// HDRTVNet++ FP32 ensemble, trained PQ output (no extra tone curve).
-    #[arg(long, conflicts_with_all=["hdr_peak","av1_nvenc","p010","y412","linalg"])]
+    #[arg(long, conflicts_with_all=["hdr_peak","p010"])]
+    #[cfg_attr(windows, arg(conflicts_with_all=["av1_nvenc","y412","linalg"]))]
     hdr_model: Option<PathBuf>,
     /// Limit the number of output frames.
     #[arg(long)]
@@ -124,14 +147,24 @@ pub struct Args {
     /// Atomically publish one high-depth Y4M frame at most once per second.
     #[arg(long)]
     preview_file: Option<PathBuf>,
-    /// Single-model Real-ESRGAN sparse texture reuse (precomputes a whole-clip plan first).
-    #[arg(long, conflicts_with_all = ["sequence", "lanczos", "hdr_peak", "hdr_model", "linalg", "av1_nvenc", "y412"])]
+    #[arg(skip)]
+    sr_geometry: stsr::backend::Geometry,
+    /// Single-frame SR sparse texture reuse (precomputes a whole-clip plan first).
+    #[arg(long, conflicts_with_all = ["sequence", "lanczos", "hdr_peak", "hdr_model"])]
+    #[cfg_attr(windows, arg(conflicts_with_all=["av1_nvenc","linalg"]))]
     stsr: bool,
+    /// Reuse unchanged inference windows of a single-frame graph or Compact model (Y4M).
+    #[arg(long, value_name="INPUT_PSNR", requires="model", conflicts_with_all=[
+        "stsr","rife","p010","hdr_model","hdr_peak","stsr_no_reuse"
+    ])]
+    #[cfg_attr(windows, arg(conflicts_with_all=["av1_nvenc","y412","linalg"]))]
+    stsr_tiles: Option<f32>,
     /// Leaf input-pixel decision block size for hierarchical motion/texture reuse.
     #[arg(long, default_value_t = 32)]
     stsr_block: u32,
-    /// Input-luma PSNR threshold (dB) for reusing a leaf block after motion matching.
-    #[arg(long, default_value_t = 28.0)]
+    /// Input-luma PSNR (dB). Defaults: single frame 42, frame pairs 44,
+    /// temporal SR 36, single-frame SeedVR2 without an auxiliary model 55.
+    #[arg(long, default_value_t = 42.0, hide_default_value = true, requires = "stsr")]
     stsr_threshold: f32,
     /// Force a full causal refresh when input luma PSNR against the last
     /// full anchor drops below this value (dB). 0 disables age refresh.
@@ -180,6 +213,9 @@ pub struct Args {
     /// letting the smaller half-step differences inflate reuse decisions.
     #[arg(long, requires = "rife_combo")]
     stsr_rife_parity: bool,
+    /// Use RIFE compound prediction and two persistent MoeSR reference images.
+    #[arg(long, requires_all = ["stsr_rife_parity", "stsr_cross_window", "stsr_shader"])]
+    stsr_rife_inter: bool,
     /// Online combined pipeline: stream RIFE 4.26 Heavy frames from the
     /// rife-reuse engine process directly into STSR RealESR window planning.
     #[arg(long)]
@@ -212,7 +248,9 @@ pub struct Args {
     stsr_first_window: usize,
     /// Decoder backend for STSR planning and processing:
     /// auto, d3d11va, d3d12va, amf, vulkan, qsv, nvdec/cuda, software.
-    #[arg(long, default_value = "d3d11va")]
+    #[arg(long)]
+    #[cfg_attr(windows, arg(default_value = "d3d11va"))]
+    #[cfg_attr(not(windows), arg(default_value = "software"))]
     stsr_decode: String,
     /// Experimental RIFE 2x temporal reuse: static blocks copy from the
     /// previous frame and RIFE runs only on moving regions.
@@ -248,19 +286,46 @@ pub struct Args {
 }
 
 impl Args {
+    fn direct(&self) -> bool {
+        #[cfg(windows)]
+        { self.av1_nvenc }
+        #[cfg(not(windows))]
+        { false }
+    }
+
     fn half(&self) -> bool {
         self.depth < 16 && self.precision != Precision::Fp32
     }
+    fn temporal(&self) -> bool {
+        self.model.iter().chain(&self.rife).any(|p| ext(p) == "tvk")
+    }
+
     fn validate(&self) -> Result<()> {
         ensure!(
             (0.0..=1.).contains(&self.scene_threshold),
             "Scene threshold must be in 0..1"
         );
+
         #[cfg(windows)]
         ensure!(
-            self.hdr_peak.is_none() || !(self.p010 || self.y412 || self.av1_nvenc),
+            self.hdr_peak.is_none() || !(self.y412 || self.av1_nvenc),
             "HDR mapping requires Y4M output"
         );
+        ensure!(self.hdr_peak.is_none() || !self.p010, "HDR mapping requires Y4M output");
+        if self.stsr_base.is_some() || self.seed_no_base || self.seed_no_host_cache {
+            ensure!(self.model.as_deref().is_some_and(|p| ext(p) == "tvk"),
+                "SeedVR2 options require a temporal graph");
+        }
+        if self.temporal() {
+            ensure!(!self.rife_vk && !self.rife_reuse && !self.rife_combo && self.stsr_tiles.is_none()
+                && self.stsr_shader.is_none() && self.stsr_plan_in.is_none() && self.stsr_plan_out.is_none()
+                && self.stsr_stream_window == 0 && !self.stsr_plan_only,
+                "Temporal graphs use --stsr without single-frame or RIFE planner flags");
+            ensure!(!self.stsr_no_reuse || (self.stsr_base.is_none() && self.stsr_region.is_none()),
+                "Full inference cannot use a secondary model");
+        }
+        ensure!((0.0..=100.0).contains(&self.stsr_threshold), "Invalid STSR threshold");
+        ensure!(!self.y412 || self.depth == 12, "Y412 requires --depth 12");
         if let Some(path) = &self.preview_file {
             ensure!(!path.exists(), "Preview path must be unused");
         }
@@ -296,7 +361,11 @@ impl Args {
             self.frames != Some(0) && self.seek.is_none_or(|v| v.is_finite() && v >= 0.),
             "Invalid frame limit or seek"
         );
-        if self.stsr || self.stsr_plan_in.is_some() || self.stsr_plan_out.is_some() {
+        if self.p010 && (self.tile.is_some() || self.plain) {
+            ensure!(self.model.as_ref().is_some_and(|p| ext(p)=="onnx") && !self.rife_combo,
+                    "P010 --tile/--plain requires standalone ONNX SR");
+        }
+        if (self.stsr && !self.temporal()) || self.stsr_plan_in.is_some() || self.stsr_plan_out.is_some() {
             ensure!(self.stsr, "STSR flags require --stsr");
             ensure!(
                 self.rife.is_none() || self.rife_combo,
@@ -442,7 +511,7 @@ impl Args {
             );
             ensure!(
                 self.rife.is_some(),
-                "--rife-combo requires --rife <rife4.26.heavy.pkl>"
+                "--rife-combo requires --rife <rife4.26.heavy.vksr>"
             );
             ensure!(
                 self.rife_combo_exe.as_ref().is_some_and(|p| p.is_file()),
@@ -453,8 +522,8 @@ impl Args {
                 "--rife-combo currently supports --factor 2 only"
             );
             ensure!(
-                !self.stsr_cross_reference && !self.stsr_no_reuse,
-                "--rife-combo cannot mix with --stsr-cross-reference/--stsr-no-reuse"
+                !self.stsr_cross_reference,
+                "--rife-combo cannot mix with --stsr-cross-reference"
             );
         }
         ensure!(
@@ -473,12 +542,14 @@ impl Args {
             "--rife-vk requires --rife"
         );
         if self.rife_vk {
+            ensure!(self.depth != 16 && self.precision != Precision::Fp32,
+                "Native RIFE uses FP16 and requires depth 10 or 12");
             ensure!(
                 self.rife.as_ref().is_some_and(|p| p.file_name().is_some_and(|n| {
                     let n = n.to_string_lossy().to_lowercase();
-                    n == "rife4.26.pkl" || n == "rife4.26.heavy.pkl"
+                    ext(p) == "rifevk" || matches!(n.as_str(), "rife4.26.pkl" | "rife4.26.heavy.pkl" | "rife-vk-426.bin" | "rife-vk-heavy.bin")
                 })),
-                "--rife-vk supports rife4.26.pkl and rife4.26.heavy.pkl weights only"
+                "Expected a native RIFE VKSR package"
             );
         }
         ensure!(
@@ -490,7 +561,7 @@ impl Args {
                     && self.factor == 2
                     && self.hdr_peak.is_none()
                     && self.hdr_model.is_none()
-                    && !self.av1_nvenc
+                    && (!self.av1_nvenc || (self.rife_vk && !self.rife_reuse && self.rife_reuse_report.is_none()))
                     && !self.p010
                     && !self.y412
                     && !self.linalg),
@@ -511,6 +582,7 @@ impl Args {
 enum Sr {
     Direct,
     Anime(Box<graphs::AnimeSr>),
+    Temporal(Box<Tiled>),
     #[cfg(windows)]
     Hlsl(Box<hlsl::Renderer>),
     Compact(Box<compact::Network>),
@@ -518,10 +590,35 @@ enum Sr {
     Shader(PathBuf, usize),
 }
 fn ext(p: &Path) -> String {
-    p.extension()
+    let suffix = p
+        .extension()
         .unwrap_or_default()
         .to_string_lossy()
-        .to_ascii_lowercase()
+        .to_ascii_lowercase();
+    // One library extension, with the existing native weight layouts selected
+    // by their own magic. No dependence on source names or external caches.
+    if suffix == "vksr" {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut magic = [0; 4];
+        if let Ok(mut file) = std::fs::File::open(p) {
+            let mut footer = [0; 8];
+            if file.seek(SeekFrom::End(-28)).is_ok() && file.read_exact(&mut footer).is_ok()
+                && matches!(&footer, b"FUITVK01" | b"FUITVK02") {
+                return "tvk".into();
+            }
+            if file.rewind().is_err() || file.read_exact(&mut magic).is_err() { return suffix; }
+            if &magic == b"RIFE" && file.read_exact(&mut magic).is_ok()
+                && matches!(&magic, b"VK01" | b"VK02") {
+                return "rifevk".into();
+            }
+            match &magic {
+                b"SR01" => return "compact".into(),
+                b"SP01" => return "span".into(),
+                _ => (),
+            }
+        }
+    }
+    suffix
 }
 
 impl Sr {
@@ -539,6 +636,12 @@ impl Sr {
             model.clone()
         };
         let graph = match ext(&path).as_str() {
+            "tvk" => {
+                let net = Tiled::open(&path, opt, s.w, s.h, false)?;
+                let scale = net.scale;
+                ensure!(opt.scale.is_none_or(|v| v == scale), "Temporal output scale is {scale}x");
+                return Ok(Self::Temporal(Box::new(net)));
+            }
             #[cfg(windows)]
             "vsrhlsl" => {
                 return Ok(Self::Hlsl(Box::new(hlsl::Renderer::open(
@@ -550,7 +653,7 @@ impl Sr {
                     opt.rife.is_none().then_some(opt.depth),
                 )?)));
             }
-            "onnx" => path,
+            "onnx" | "vksr" => path,
             "pth" | "param" | "compact" | "glsl" | "hlsl" => {
                 ensure!(
                     !path
@@ -643,7 +746,7 @@ impl Sr {
         let net = graphs::Graph::open_sr(&graph, s.w, s.h, opt)?;
         ensure!(
             opt.scale.is_none_or(|v| v == net.scale()),
-            "ONNX output scale is {}x",
+            "Model output scale is {}x",
             net.scale()
         );
         Ok(Self::Graph(Box::new(net)))
@@ -653,6 +756,7 @@ impl Sr {
             Self::Compact(m) => m.scale,
             Self::Graph(m) => m.scale(),
             Self::Shader(_, s) => *s,
+            Self::Temporal(net) => net.scale,
             Self::Anime(_) => 4,
             #[cfg(windows)]
             Self::Hlsl(h) => h.scale,
@@ -662,6 +766,7 @@ impl Sr {
 
     fn attach(self, mut input: Stream, threshold: f32) -> Stream {
         match self {
+            Self::Temporal(net) => net.attach(input),
             Self::Compact(mut m) => Box::new(move || input()?.map(|v| m.run(&v)).transpose()),
             Self::Graph(mut m) => {
                 Box::new(move || input()?.map(|v| m.run(&v, None, 0.)).transpose())
@@ -702,11 +807,16 @@ impl Sr {
 
 type Stream = Box<dyn FnMut() -> Result<Option<Vec<f32>>>>;
 
-fn interpolate(mut input: Stream, mut net: graphs::Graph, factor: usize, threshold: f32) -> Stream {
+// The first inference after a skipped cut must discard any temporal references.
+type PairFn = Box<dyn FnMut(&[f32], &[f32], f32, bool) -> Result<Vec<f32>>>;
+
+fn interpolate(mut input: Stream, mut infer: PairFn, factor: usize, threshold: f32) -> Stream {
     let mut cur = None;
     let mut next = None;
     let mut step = 0;
     let mut cut = false;
+    let mut after_cut = false;
+    let mut pair_index = 0;
     Box::new(move || {
         if step == 0 {
             cur = match next.take() {
@@ -720,11 +830,21 @@ fn interpolate(mut input: Stream, mut net: graphs::Graph, factor: usize, thresho
         if step == 1 {
             next = input()?;
             cut = next.as_ref().is_none_or(|b| scene_cut(a, b, threshold));
+            if cut && std::env::var_os("FUI_PROFILE").is_some() {
+                eprintln!("cut_pair={pair_index}");
+            }
+            pair_index += 1;
         }
         let out = if cut {
+            after_cut = true;
             a.to_vec()
         } else {
-            net.run(a, next.as_deref(), step as f32 / factor as f32)?
+            infer(
+                a,
+                next.as_deref().context("Missing next frame")?,
+                step as f32 / factor as f32,
+                std::mem::take(&mut after_cut),
+            )?
         };
         step = (step + 1) % factor;
         Ok(Some(out))
@@ -755,6 +875,18 @@ fn run(opt: Args) -> Result<()> {
         );
         return Ok(());
     }
+    let temporal = opt.temporal();
+    if opt.y412 {
+        ensure!(temporal || (cfg!(windows) && opt.model.is_some() && opt.rife.is_none()),
+            "Y412 needs a supported 2x model or temporal graph");
+    }
+    if temporal {
+        ensure!(!(opt.model.is_some() && opt.rife.is_some()) && !opt.lanczos,
+            "Run temporal models separately");
+        #[cfg(windows)]
+        ensure!(opt.sequence.is_none() && !opt.linalg && !opt.p010,
+            "Temporal caches require Vulkan and Y4M, Y412 or direct NVENC output");
+    }
     #[cfg(windows)]
     if let Some(sequence) = &opt.sequence {
         return sequence::render(&opt, &source, sequence);
@@ -769,13 +901,79 @@ fn run(opt: Args) -> Result<()> {
             source.sar[0] == source.sar[1],
             "Direct NVENC requires square pixels"
         );
+        ensure!(opt.depth == 10, "NVENC requires --depth 10");
+        if opt.rife_vk {
+            let path = rife_reuse::vk_weights_path(&opt)?;
+            return report(vulkan::rife_net::RifeNet::encode(&path, &opt, &source)?, start);
+        }
+        if temporal {
+            let pair = opt.rife.is_some();
+            ensure!(!pair || opt.factor == 2, "Direct interpolation requires --factor 2");
+            let path = opt.model.as_ref().or(opt.rife.as_ref()).unwrap();
+            let mut net = Tiled::open(path, &opt, source.w, source.h, pair)?;
+            ensure!(opt.scale.is_none_or(|s| s == net.scale), "Unexpected temporal scale");
+            return report(net.encode(&opt, &source)?, start);
+        }
+        let model = opt.model.as_deref().context("Direct NVENC requires a Vulkan model")?;
+        if !opt.linalg && opt.rife.is_none() {
+            match ext(model).as_str() {
+                "span" | "stellium" | "a4kvk" => {
+                    return report(vulkan::texture::TextureEngine::encode(model, &opt, &source)?, start);
+                }
+                "vksr" => {
+                    let mut graph = graphs::Graph::open_sr(model, source.w, source.h, &opt)?;
+                    ensure!(opt.scale.is_none_or(|s| s == graph.scale()), "Unexpected Vulkan scale");
+                    return report(graph.encode(&opt, &source)?, start);
+                }
+                "compact" if !vulkan::stream::eligible(&opt, &source)
+                    || {
+                        let data = std::fs::read(model)?;
+                        let net = compact::Weights::parse(&data, opt.scale)?;
+                        net.scale != 2 || !matches!(net.channels, 32 | 64) || !compact::verified(&data)
+                    } => {
+                    let mut net = compact::Network::open(model, source.w, source.h, &opt)?;
+                    return report(net.encode(&opt, &source)?, start);
+                }
+                _ => (),
+            }
+        }
     }
     #[cfg(windows)]
     if opt.linalg {
         return linalg::run(&opt, &source, start);
     }
-    if opt.stsr {
-        return stsr::run(&opt, &source, start);
+    if opt.stsr && !temporal {
+        return stsr::run(opt, &source, start);
+    }
+    let mut compact_onnx = None;
+    if let Some(path) = &opt.model {
+        use stsr::backend::{Model, full};
+        let kind = ext(path);
+        #[cfg(windows)]
+        let special_output = opt.y412 || opt.av1_nvenc;
+        #[cfg(not(windows))]
+        let special_output = false;
+        if kind == "span" || (opt.p010 && (matches!(kind.as_str(), "onnx" | "vksr") || !cfg!(windows))) {
+            ensure!(!special_output, "Native SPAN requires P010 or planar Y4M");
+            let engine = Model::load(&opt, &source)?.open(&opt, &source)?;
+            return full(&opt, &source, engine);
+        }
+        if !special_output && matches!(kind.as_str(), "onnx" | "vksr")
+            && let Some(data) = sr_pack::native(&opt, path)? {
+            if data.starts_with(b"SR01") {
+                compact_onnx = Some(data);
+            } else if opt.depth == 10 {
+                let span = vulkan::span::Span::parse(&data)?;
+                if source.w.is_multiple_of(span.geometry.alignment as usize)
+                    && source.h.is_multiple_of(span.down as usize)
+                {
+                    match Model::Span(span).open(&opt, &source) {
+                        Ok(engine) => return full(&opt, &source, engine),
+                        Err(e) => eprintln!("Vulkan SPAN unavailable ({e:#}), using the full graph"),
+                    }
+                }
+            }
+        }
     }
     if opt.rife_reuse {
         return rife_reuse::run(&opt, &source, start);
@@ -784,10 +982,17 @@ fn run(opt: Args) -> Result<()> {
         return rife_reuse::run_native(&opt, &source, start);
     }
     #[cfg(windows)]
-    if opt.hdr_model.is_none() && vulkan::stream::try_run(&opt, &source, start)? {
+    if !temporal && opt.stsr_tiles.is_none() && opt.hdr_model.is_none() && vulkan::stream::try_run(&opt, &source, start)? {
         return Ok(());
     }
-    let mut sr = Sr::open(&opt, &source)?;
+    let mut sr = if let Some(data) = compact_onnx {
+        Sr::Compact(Box::new(compact::Network::from_pack(&data, source.w, source.h, &opt)?))
+    } else {
+        Sr::open(&opt, &source)?
+    };
+    if let Some(threshold) = opt.stsr_tiles {
+        return stsr::tiles::run(&opt, &source, &mut sr, threshold, start);
+    }
     let scale = if opt.lanczos {2} else {sr.scale()};
     let factor = if opt.rife.is_some() { opt.factor } else { 1 };
     let first = opt.order == Order::SrFirst;
@@ -795,7 +1000,20 @@ fn run(opt: Args) -> Result<()> {
     let rife = opt
         .rife
         .as_ref()
-        .map(|p| graphs::Graph::open(p, source.w * size, source.h * size, opt.depth, 0, true))
+        .map(|p| -> Result<PairFn> {
+            if ext(p) == "tvk" {
+                ensure!(factor == 2, "GMFSS / GIMM-VFI supports midpoint interpolation only");
+                let mut net = Tiled::open(p, &opt, source.w, source.h, true)?;
+                return Ok(Box::new(move |a, b, _, after_cut| {
+                    if after_cut {
+                        net.reset_pairs();
+                    }
+                    Ok(net.process(&[a, b])?.remove(0))
+                }));
+            }
+            let mut net = graphs::Graph::open(p, source.w * size, source.h * size, opt.depth, 0, true)?;
+            Ok(Box::new(move |a, b, t, _| net.run(a, Some(b), t)))
+        })
         .transpose()?;
     let (shader, decoded_scale) = if let Sr::Shader(path, s) = &sr {
         (Some(path.as_path()), *s)
@@ -803,8 +1021,50 @@ fn run(opt: Args) -> Result<()> {
         (None, if opt.lanczos && opt.plain {2} else {1})
     };
     let mut decoder = Decoder::start(&opt, &source, shader, decoded_scale)?;
-    let mut output = Output::new(io::stdout().lock(), &source, scale, factor, &opt, false)?;
     let limit = opt.frames.unwrap_or(u64::MAX);
+    if temporal {
+        let recycle = match &mut sr {
+            Sr::Temporal(net) => Some(net.recycle()),
+            _ => None,
+        };
+        let frames = std::thread::scope(|scope| -> Result<u64> {
+            // A rendezvous keeps decode at most one RGB frame ahead. Dropping
+            // the stream releases the reader on early completion or error.
+            let (feed, frames) = std::sync::mpsc::sync_channel(0);
+            scope.spawn(move || {
+                while let Some(frame) = decoder.read().transpose() {
+                    let failed = frame.is_err();
+                    if feed.send(frame).is_err() || failed { break; }
+                }
+            });
+            let raw: Stream = Box::new(move || frames.recv().ok().transpose());
+            let mut stream = match rife {
+                Some(net) => interpolate(raw, net, factor, opt.scene_threshold),
+                None => sr.attach(raw, opt.scene_threshold),
+            };
+            // Overlap 4K conversion and writes with the next inference.
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(1);
+            let writer = scope.spawn(move || -> Result<u64> {
+                let mut out = Output::new(io::stdout().lock(), &source, scale, factor, &opt, false)?;
+                for frame in rx {
+                    out.send(&frame)?;
+                    if let Some(pool) = &recycle {
+                        let _ = pool.try_send(frame);
+                    }
+                }
+                out.finish()?;
+                Ok(out.count)
+            });
+            for _ in 0..limit {
+                let Some(frame) = stream()? else { break };
+                if tx.send(frame).is_err() { break; }
+            }
+            drop(tx);
+            writer.join().map_err(|_| anyhow::anyhow!("Temporal writer panicked"))?
+        })?;
+        return report(frames, start);
+    }
+    let mut output = Output::new(io::stdout().lock(), &source, scale, factor, &opt, false)?;
     match (&mut sr, &rife) {
         (Sr::Direct | Sr::Shader(..), None) => {
             while output.count < limit {
@@ -815,11 +1075,16 @@ fn run(opt: Args) -> Result<()> {
             }
         }
         (Sr::Compact(net), None) => {
+            let profile = std::env::var_os("FUI_PROFILE").is_some();
             while output.count < limit {
+                let time = Instant::now();
                 let Some(frame) = decoder.read_yuv()? else {
                     break;
                 };
                 output.send_yuv(&net.yuv(frame)?)?;
+                if profile {
+                    eprintln!("frame={} elapsed={:?}", output.count, time.elapsed());
+                }
             }
         }
         #[cfg(windows)]
@@ -872,29 +1137,127 @@ fn run(opt: Args) -> Result<()> {
             }
         }
     }
-    ensure!(output.count > 0, "No frames decoded");
     output.finish()?;
+    report(output.count, start)
+}
+
+fn report(frames: u64, start: Instant) -> Result<()> {
+    ensure!(frames > 0, "No frames decoded");
     let elapsed = start.elapsed().as_secs_f64();
-    eprintln!(
-        "frames={} elapsed={elapsed:.3}s fps={:.2}",
-        output.count,
-        output.count as f64 / elapsed
-    );
+    eprintln!("frames={frames} elapsed={elapsed:.3}s fps={:.2}", frames as f64 / elapsed);
     Ok(())
 }
 
-// 低成本切镜判断，阻止黑白场等强跳变之间的伪帧。
-fn scene_cut(a: &[f32], b: &[f32], threshold: f32) -> bool {
-    let step = (a.len() / 8192).max(1);
-    let delta = a
-        .iter()
-        .zip(b)
-        .step_by(step)
-        .map(|(x, y)| (x - y).abs())
-        .sum::<f32>();
-    delta > threshold * (a.len().div_ceil(step) as f32)
+pub fn run_cli() -> Result<()> {
+    cli(false)
 }
 
-pub fn run_cli() -> Result<()> {
-    run(Args::parse())
+/// 3FUI-RS only loads packages and shaders maintained next to the application.
+pub fn run_managed_cli() -> Result<()> {
+    cli(true)
+}
+
+fn cli(managed: bool) -> Result<()> {
+    use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
+    let mut command = Args::command();
+    if managed {
+        command = command
+            .mut_arg("model", |a| a.help("Managed VKSR model or bundled shader"))
+            .mut_arg("rife", |a| a.help("Managed VKSR interpolation model"))
+            .mut_arg("hdr_model", |a| a.hide(true));
+    }
+    let mut matches = command.get_matches();
+    let default_threshold = matches.value_source("stsr_threshold") == Some(ValueSource::DefaultValue);
+    let mut opt = Args::from_arg_matches_mut(&mut matches)?;
+    if managed {
+        let exe = std::env::current_exe()?;
+        let root = exe.parent().context("Missing application directory")?;
+        managed::validate(&opt, root)?;
+        #[cfg(windows)]
+        if (opt.linalg || opt.av1_nvenc || opt.p010)
+            && let Some(model) = opt.model.as_ref()
+            && model.file_name().is_some_and(|n| n.eq_ignore_ascii_case("moesr-50k.hlsl"))
+        {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(std::fs::read(model)?);
+            ensure!(format!("{digest:x}") == "5ecdfa7cfe1576efcd98f7dc31df96b64fd43b24be43fdc5eeef7103a052ed77",
+                "Unrecognized MoeSR shader for packed output");
+            opt.model = Some(root.join("Weights/Compact/MoeSR-50K.vksr"));
+            managed::validate(&opt, root)?;
+        }
+    }
+    // An original frame and a generated midpoint must not share a reuse anchor.
+    if opt.rife_combo && !opt.stsr_no_reuse && !opt.stsr_cross_reference {
+        opt.stsr_rife_parity = true;
+    }
+    if !opt.rife_combo && opt.rife.as_deref().is_some_and(|p| ext(p) == "rifevk") {
+        opt.rife_vk = true;
+    }
+    if default_threshold && opt.temporal() {
+        opt.stsr_threshold = if opt.rife.is_some() {
+            44.
+        } else if opt.seed_no_base {
+            55.
+        } else {
+            36.
+        };
+    }
+    run(opt)
+}
+
+#[cfg(test)]
+mod temporal_args {
+    use super::*;
+
+    #[test]
+    fn cut_resets_only_the_next_inference_even_when_luma_samples_match() {
+        let a = vec![0.; 48];
+        let mut b = vec![1.; 48];
+        // A 4x4 frame has one luma sample at (2,2), unchanged across this cut.
+        for i in [10, 26, 42] {
+            b[i] = 0.;
+        }
+        let mut input = [a.clone(), a, b.clone(), b.clone(), b].into_iter();
+        let mut stream = interpolate(
+            Box::new(move || Ok(input.next())),
+            Box::new(|_, _, _, reset| Ok(vec![if reset { 1. } else { 0. }])),
+            2,
+            0.16,
+        );
+        let mut flags = Vec::new();
+        while let Some(frame) = stream().unwrap() {
+            if frame.len() == 1 {
+                flags.push(frame[0]);
+            }
+        }
+        assert_eq!(flags, [0., 1., 0.]);
+    }
+
+    #[test]
+    fn native_rife_rejects_fp32_only_output() {
+        let opt = Args::try_parse_from(["enhance","--input","a","--rife","rife4.26.pkl",
+            "--rife-vk","--depth","16"]).unwrap();
+        assert!(opt.validate().is_err());
+    }
+
+    #[test]
+    fn seed_base_needs_a_temporal_sr_model_and_stsr() {
+        let head = ["enhance", "--input", "input.mkv", "--stsr-base", "light.compact"];
+        let parse = |tail: &[&str]| Args::try_parse_from(head.iter().chain(tail));
+        assert!(parse(&["--model", "seed.tvk"]).is_err());
+        assert!(parse(&["--stsr", "--rife", "gmfss.tvk"]).is_err());
+        assert!(parse(&["--stsr", "--model", "other.compact"]).unwrap().validate().is_err());
+        assert!(parse(&["--stsr", "--model", "seed.tvk"]).unwrap().validate().is_ok());
+    }
+
+    #[test]
+    fn high_depth_and_reuse_options() {
+        let args = ["enhance", "--input", "input.mkv", "--rife", "gmfss.tvk"];
+        let parse = |flags: &[&str]| Args::try_parse_from(args.iter().chain(flags));
+        assert!(parse(&["--stsr-threshold", "36"]).is_err());
+        assert!(parse(&["--stsr", "--stsr-threshold", "NaN"]).unwrap().validate().is_err());
+        assert!(parse(&["--y412", "--depth", "10"]).unwrap().validate().is_err());
+        assert!(parse(&["--y412", "--depth", "12", "--stsr"]).unwrap().validate().is_ok());
+        assert!(parse(&["--depth", "16", "--precision", "fp16"]).unwrap().validate().is_err());
+    }
 }

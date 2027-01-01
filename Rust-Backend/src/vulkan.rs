@@ -18,6 +18,11 @@ struct Buffer {
 }
 
 pub struct Compute {
+    #[cfg(windows)]
+    ph: vk::PhysicalDevice,
+    #[cfg(windows)]
+    family: u32,
+    export: bool,
     _entry: Entry,
     instance: Instance,
     dev: Device,
@@ -97,10 +102,15 @@ mod hat;
 mod rife;
 #[cfg(windows)]
 pub mod stream;
+#[cfg(windows)]
+pub(crate) mod direct;
+pub(crate) mod span;
+pub(crate) mod graph;
 pub mod texture;
 pub mod warp;
 pub mod psnr;
 pub mod rife_net;
+pub mod temporal;
 
 impl Compute {
     fn device(
@@ -127,7 +137,11 @@ impl Compute {
                 .iter()
                 .position(|p| p.queue_flags.contains(vk::QueueFlags::COMPUTE))
                 .context("No compute queue")? as u32;
-            let matrix = request_matrix && supports_matrix(&entry, &instance, ph)?;
+            // 610M driver 24.10.36 advertises KHR but faults when compiling
+            // the matrix pipeline. Use the same packed weights with CONV16.
+            let broken_matrix = (info.vendor_id, info.device_id, info.driver_version)
+                == (0x1002, 0x164e, 8388918);
+            let matrix = request_matrix && !broken_matrix && supports_matrix(&entry, &instance, ph)?;
             let name = CStr::from_ptr(info.device_name.as_ptr()).to_string_lossy();
             eprintln!("Vulkan device: {name}");
             let queue_info = [vk::DeviceQueueCreateInfo::default()
@@ -162,6 +176,11 @@ impl Compute {
                 .context("Requires Vulkan 1.3, try --precision fp32 on hardware without FP16")?;
             let queue = dev.get_device_queue(family, 0);
             let mut gpu = Self {
+                #[cfg(windows)]
+                ph,
+                #[cfg(windows)]
+                family,
+                export,
                 _entry: entry,
                 instance,
                 dev,
@@ -213,6 +232,52 @@ impl Compute {
         commands: u32,
         push_bytes: u32,
     ) -> Result<Vec<vk::DescriptorSet>> {
+        let mappings: Vec<_> = io.iter().enumerate().map(|(i, &[a, b])| {
+            if i % 2 == 0 { [0, 1, 2, 3, a, b] } else { [2, 1, 0, 3, a, b] }
+        }).collect();
+        self.setup_bindings(family, &mappings, commands, push_bytes)
+    }
+
+    fn bind_slice(
+        &self,
+        set: vk::DescriptorSet,
+        binding: u32,
+        index: usize,
+        offset: u64,
+        bytes: u64,
+    ) {
+        let info = [vk::DescriptorBufferInfo::default()
+            .buffer(self.buffers[index].buffer)
+            .offset(offset)
+            .range(bytes)];
+        let write = vk::WriteDescriptorSet::default()
+            .dst_set(set)
+            .dst_binding(binding)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&info);
+        unsafe { self.dev.update_descriptor_sets(&[write], &[]) };
+    }
+
+    fn init_commands(&mut self, family: u32) -> Result<()> {
+        if self.commands == vk::CommandPool::null() {
+            unsafe {
+                self.commands = self.dev.create_command_pool(
+                    &vk::CommandPoolCreateInfo::default().queue_family_index(family).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
+                    None,
+                )?;
+                self.fence = self.dev.create_fence(&vk::FenceCreateInfo::default(), None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn setup_bindings(
+        &mut self,
+        family: u32,
+        mappings: &[[usize; 6]],
+        commands: u32,
+        push_bytes: u32,
+    ) -> Result<Vec<vk::DescriptorSet>> {
         unsafe {
             let ty = vk::DescriptorType::STORAGE_BUFFER;
             let compute = vk::ShaderStageFlags::COMPUTE;
@@ -230,7 +295,7 @@ impl Compute {
                 None,
             )?;
             // 每个输入输出槽对应两套交替读写特征图的描述符。
-            let count = io.len();
+            let count = mappings.len() + if self.export { 2 } else { 0 };
             let sizes = [vk::DescriptorPoolSize {
                 ty,
                 descriptor_count: 6 * count as u32,
@@ -244,44 +309,25 @@ impl Compute {
             let sets = self.dev.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
                     .descriptor_pool(self.pool)
-                    .set_layouts(&vec![self.descriptors; count]),
+                    .set_layouts(&vec![self.descriptors; mappings.len()]),
             )?;
-            for (k, set) in sets.iter().enumerate() {
-                for i in 0..6 {
-                    let index = match i {
-                        0..=2 if k % 2 == 1 => 2 - i,
-                        4 | 5 => io[k][i - 4],
-                        _ => i,
-                    };
+            for (mapping, set) in mappings.iter().zip(&sets) {
+                for (i, &index) in mapping.iter().enumerate() {
                     let b = &self.buffers[index];
-                    let info = [vk::DescriptorBufferInfo::default()
-                        .buffer(b.buffer)
-                        .range(b.size)];
-                    let write = vk::WriteDescriptorSet::default()
-                        .dst_set(*set)
-                        .dst_binding(i as u32)
-                        .descriptor_type(ty)
-                        .buffer_info(&info);
-                    self.dev.update_descriptor_sets(&[write], &[]);
+                    self.bind_slice(*set, i as u32, index, 0, b.size);
                 }
             }
             let range = [vk::PushConstantRange::default()
                 .stage_flags(compute)
-                .size(push_bytes)];
+                .size(if self.export { push_bytes.max(56) } else { push_bytes })];
             self.layout = self.dev.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
                     .set_layouts(&[self.descriptors])
                     .push_constant_ranges(&range),
                 None,
             )?;
+            self.init_commands(family)?;
             let d = &self.dev;
-            self.commands = d.create_command_pool(
-                &vk::CommandPoolCreateInfo::default()
-                    .queue_family_index(family)
-                    .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
-                None,
-            )?;
-            self.fence = d.create_fence(&vk::FenceCreateInfo::default(), None)?;
             let cmds = d.allocate_command_buffers(
                 &vk::CommandBufferAllocateInfo::default()
                     .command_pool(self.commands)
@@ -320,13 +366,20 @@ impl Compute {
         adapter: usize,
         plain: bool,
     ) -> Result<Self> {
+        Self::compact(weights, width, height, half, yuv_depth, adapter, plain, false)
+    }
+
+    pub(crate) fn compact(
+        weights: &Weights, width: usize, height: usize, half: bool,
+        yuv_depth: u8, adapter: usize, plain: bool, export: bool,
+    ) -> Result<Self> {
         unsafe {
             let matrix = half
                 && !plain
                 && width.is_multiple_of(16)
                 && (weights.channels == 64 || (weights.channels == 32 && height.is_multiple_of(2)));
             let (mut gpu, ph, family, matrix) =
-                Self::device(adapter, half, yuv_depth, matrix, false)?;
+                Self::device(adapter, half, yuv_depth, matrix, export)?;
             let info = gpu.instance.get_physical_device_properties(ph);
             // 4070 的 64 通道卷积按两行、32 通道分组，780M 按一行、64 通道。
             let rows = if !matrix {
@@ -422,12 +475,16 @@ impl Compute {
         use vk::MemoryPropertyFlags as M;
         let i = self.buffers.len();
         let flags = if host {
-            M::HOST_VISIBLE | M::HOST_COHERENT
+            let required = M::HOST_VISIBLE | M::HOST_COHERENT;
+            if self.export && i == 5 { required | M::DEVICE_LOCAL } else { required }
         } else {
             M::DEVICE_LOCAL
         };
         unsafe {
-            let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+            let mut usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+            if i == 2 && host {
+                usage |= vk::BufferUsageFlags::TRANSFER_SRC;
+            }
             let handle = vk::ExternalMemoryHandleTypeFlags::OPAQUE_WIN32;
             let mut ext = vk::ExternalMemoryBufferCreateInfo::default().handle_types(handle);
             let mut desc = vk::BufferCreateInfo::default().size(size).usage(usage);
@@ -447,7 +504,10 @@ impl Compute {
                     req.memory_type_bits & (1 << m) != 0
                         && mem.memory_types[m as usize].property_flags.contains(flags)
                 })
-                .max_by_key(|&m| mem.memory_types[m as usize].property_flags.contains(prefer))
+                .max_by_key(|&m| {
+                    let actual = mem.memory_types[m as usize].property_flags;
+                    (actual.contains(prefer), actual.contains(M::HOST_VISIBLE) == host)
+                })
                 .context("No suitable Vulkan memory type")?;
             let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().buffer(buffer);
             let mut external = vk::ExportMemoryAllocateInfo::default().handle_types(handle);
@@ -479,6 +539,10 @@ impl Compute {
     }
 
     fn pipeline(&mut self, code: &[u8], matrix: bool) -> Result<()> {
+        self.pipeline_with_split(code, matrix, 0)
+    }
+
+    fn pipeline_with_split(&mut self, code: &[u8], matrix: bool, split: u32) -> Result<()> {
         let words = ash::util::read_spv(&mut Cursor::new(code))?;
         unsafe {
             let module = self
@@ -490,6 +554,13 @@ impl Compute {
                 .stage(vk::ShaderStageFlags::COMPUTE)
                 .module(module)
                 .name(c"main");
+            let entry = [vk::SpecializationMapEntry::default().constant_id(0).size(4)];
+            let specialization = vk::SpecializationInfo::default()
+                .map_entries(&entry)
+                .data(bytemuck::bytes_of(&split));
+            if split != 0 {
+                stage = stage.specialization_info(&specialization);
+            }
             if matrix {
                 stage = stage
                     .push_next(&mut size)
@@ -660,10 +731,14 @@ impl Compute {
     }
 
     pub fn run<T: bytemuck::Pod>(&mut self, rgb: &[T]) -> Result<&[T]> {
+        self.run_prefix(rgb, 1 + self.more.len())
+    }
+
+    fn run_prefix<T: bytemuck::Pod>(&mut self, rgb: &[T], count: usize) -> Result<&[T]> {
         let start = std::time::Instant::now();
         self.upload(4, bytemuck::cast_slice(rgb));
         unsafe {
-            for cmd in std::iter::once(&self.cmd).chain(&self.more) {
+            for cmd in std::iter::once(&self.cmd).chain(&self.more).take(count) {
                 let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(cmd));
                 self.dev.queue_submit(self.queue, &[submit], self.fence)?;
                 self.dev.wait_for_fences(&[self.fence], true, u64::MAX)?;

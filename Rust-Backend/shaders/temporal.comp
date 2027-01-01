@@ -1,0 +1,663 @@
+#version 460
+#ifdef HALF
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#define FAST
+#define OPERAND float16_t
+#else
+#define OPERAND float
+#endif
+#ifdef TENSOR
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#endif
+#if defined(TENSOR) || defined(FAST) || defined(UP)
+#extension GL_EXT_control_flow_attributes : require
+#endif
+// Positive offsets address live activations. Bitwise-complemented offsets
+// address the current read-only weight block. Accumulators are FP32.
+layout(binding=0, std430) buffer Arena { uint data[]; };
+layout(binding=1, std430) readonly buffer Weights { uint weights[]; };
+layout(binding=2, std430) readonly buffer Matrices { uint matrices[]; };
+layout(binding=3, std430) readonly buffer Params { int args[]; };
+layout(binding=4, std430) buffer Overflow { uint tail[]; };
+layout(binding=5, std430) buffer Frames { float rgb[]; };
+layout(constant_id=0) const int split=0;
+layout(push_constant) uniform Push { int start; int baseWeight; int groupOffset; };
+#define P(i) args[start+(i)]
+#define OP P(0)
+#define COUNT P(1)
+#define DST P(2)
+#define A P(3)
+#define B P(4)
+#define C P(5)
+#define NONE (-2147483647-1)
+
+float getv(int p, int i) {
+    if (p<0) return uintBitsToFloat(weights[baseWeight+(~p)+i]);
+    if (split!=0 && p+i>=split) return uintBitsToFloat(tail[p+i-split]);
+    return uintBitsToFloat(data[p+i]);
+}
+void put(int i, float v) {
+    if (split!=0 && DST+i>=split) tail[DST+i-split]=floatBitsToUint(v);
+    else data[DST+i]=floatBitsToUint(v);
+}
+
+int outputIndex(int row, int col) {
+    int stride = OP==42 && P(10)>0 ? P(10) : P(7);
+    return row*stride+col;
+}
+
+float halfWeight(int i) {
+    return unpackHalf2x16(matrices[P(30)+i/2])[i&1];
+}
+// The 3-bit mantissa shares FP16's implicit leading one. Shifting it
+// into the half mantissa leaves a fixed exponent bias of 8 (including
+// subnormals). Apply 2^8 together with the output-row scale, before bias.
+float scaled(float value, int col) {
+    return OP==41 && P(27)==7 ?
+        value*(256.*uintBitsToFloat(matrices[P(30)+P(7)*P(8)/4+col])) : value;
+}
+float linked(int i) {
+    if(P(27)==7) {
+        uint q=(matrices[P(30)+i/4]>>(8*(i&3)))&255u;
+        return unpackHalf2x16(((q&127u)<<7)|((q&128u)<<8)).x;
+    }
+    if(P(27)==10) {
+        int j=(i/9)*27+i%9;
+        return halfWeight(j)+halfWeight(j+9)+halfWeight(j+18);
+    }
+    return halfWeight(i);
+}
+#if defined(GEMM) || defined(TENSOR)
+float column(int batch, int k, int n) {
+    ivec3 size = ivec3(P(10), P(11), P(12));
+    ivec3 shape = ivec3(P(13), P(14), P(15));
+    ivec3 kernel = ivec3(P(16), P(17), P(18));
+    ivec3 stride = ivec3(P(19), P(20), P(21));
+    ivec3 pad = ivec3(P(22), P(23), P(24));
+    ivec3 pos = ivec3(n%shape.x, (n/shape.x)%shape.y, n/(shape.x*shape.y));
+    ivec3 tap = ivec3(k%kernel.x, (k/kernel.x)%kernel.y, (k/(kernel.x*kernel.y))%kernel.z);
+    int ch = k/(kernel.x*kernel.y*kernel.z);
+    if (P(26) == 0) {
+        pos = pos*stride + tap - pad;
+    } else {
+        pos += pad - tap;
+        if (any(notEqual(pos%stride, ivec3(0)))) return 0.;
+        pos /= stride;
+    }
+    if (any(lessThan(pos,ivec3(0))) || any(greaterThanEqual(pos,size))) return 0.;
+    return getv(B, (((batch*P(25)+ch)*size.z+pos.z)*size.y+pos.y)*size.x+pos.x);
+}
+#endif
+#if defined(FAST) || defined(UP)
+// GEMM and the common same-size or pre-padded convolutions. Each thread
+// computes a 4x4 register tile. Spatial coordinates are invariant across K.
+layout(local_size_x=256) in;
+shared OPERAND al[64][9];
+shared OPERAND br[8][64];
+void main() {
+    int l=int(gl_LocalInvocationID.x);
+    int row0=int(gl_WorkGroupID.y)*64,col0=(int(gl_WorkGroupID.x)+groupOffset)*64;
+    int m=P(6),n=P(7),k=P(8),batch=int(gl_WorkGroupID.z);
+#ifdef UP
+    // A 4x4 stride-2 transposed convolution has four nonzero taps
+    // per output pixel. Each z-slice processes one parity of the 2x2 cell.
+    int ox=batch%2, oy=batch/2%2;
+    batch/=4;
+    n/=4;
+    k/=4;
+#endif
+    int col=col0+l%64, i0=l/16, j0=l%16;
+    int w=P(10),h=P(11),iw=P(13),ih=P(14);
+    int px=0,py=0,pz=0;
+#ifdef UP
+    px=col%w+ox;
+    py=col/w+oy;
+#else
+    if(OP==40) { px=col%iw; py=col/iw%ih; pz=col/(iw*ih); }
+#endif
+    vec4 acc[4]=vec4[4](vec4(0.),vec4(0.),vec4(0.),vec4(0.));
+    for(int t=0;t<k;t+=8) {
+        [[unroll]] for(int z=0;z<2;z++) {
+            int r=l/8+32*z, q=t+l%8;
+#ifdef UP
+            int q0=(q/4)*16+(q/2%2)*8+(q%2)*2+5-4*oy-ox;
+            al[r][l%8]=r+row0<m && q<k ? getv(A,(r+row0)*P(8)+q0) : 0.;
+            int j=l/64+4*z, d=t+j;
+            int x=px-d%2,y=py-d/2%2;
+            br[j][l%64]=col<n && d<k && uint(x)<uint(w) && uint(y)<uint(h)
+                ? getv(B,((batch*P(25)+d/4)*h+y)*w+x) : 0.;
+#else
+            int a=((OP==41 ? batch*m : 0)+r+row0)*k+q;
+            float v=0.;
+            if(r+row0<m && q<k)
+                v=OP==40 && P(27)!=0 ? linked(a) : getv(A,a);
+            al[r][l%8]=OPERAND(v);
+            if(OP==41 && P(27)!=0) {
+                br[l%8][r]=OPERAND(r+col0<n && q<k ? linked((r+col0)*k+q) : 0.);
+            } else {
+                int j=l/64+4*z, d=t+j;
+                float value=0.;
+                if(col<n && d<k) {
+                    if(OP!=40 || P(16)==1) value=getv(B,(batch*k+d)*n+col);
+                    else if(P(18)==3) {
+                        int x=px+d%3, y=py+d/3%3;
+                        int plane=(batch*P(25)+d/27)*P(12)+pz+d/9%3;
+                        value=getv(B,(plane*h+y)*w+x);
+                    } else {
+                        int x=px+d%3-P(22),y=py+d/3%3-P(23);
+                        if(uint(x)<uint(w) && uint(y)<uint(h))
+                            value=getv(B,((batch*P(25)+d/9)*h+y)*w+x);
+                    }
+                }
+                br[j][l%64]=OPERAND(value);
+            }
+#endif
+        }
+        barrier();
+        [[unroll]] for(int j=0;j<8;j++) {
+            vec4 v=vec4(br[j][j0],br[j][j0+16],br[j][j0+32],br[j][j0+48]);
+            [[unroll]] for(int a=0;a<4;a++)
+                acc[a]=fma(vec4(al[i0+a*16][j]),v,acc[a]);
+        }
+        barrier();
+    }
+    [[unroll]] for(int i=0;i<4;i++) {
+        int r=row0+i0+i*16;
+        [[unroll]] for(int j=0;j<4;j++) {
+            int c=col0+j0+j*16;
+            if(r<m && c<n) {
+#ifdef UP
+                int p=(batch*m+r)*P(7)+(c/w*2+oy)*iw+(c%w*2+ox);
+#else
+                int p=outputIndex(batch*m+r,c);
+#endif
+                put(p,scaled(acc[i][j],c)+(C==NONE ? 0. : getv(C,OP==41 ? c : r)));
+            }
+        }
+    }
+}
+#elif defined(TENSOR)
+// Four 32-lane subgroups compute one 64x64 tile. A and B are rounded only
+// at the MMA boundary, so nonlinear and recurrent state stay in FP32.
+layout(local_size_x=128) in;
+shared float16_t ml[64*16];
+shared float16_t mr[16*64];
+shared float result[64*64];
+#define MAT_A coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseA>
+#define MAT_B coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseB>
+#define MAT_D coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+
+void main() {
+    int l=int(gl_LocalInvocationID.x), sg=int(gl_SubgroupID);
+    int m=P(6), n=P(7), k=P(8), batch=int(gl_WorkGroupID.z);
+    int r0=int(gl_WorkGroupID.y)*64, c0=(int(gl_WorkGroupID.x)+groupOffset)*64;
+    int ar=(sg/2)*32, bc=(sg%2)*32;
+    int col=c0+l%64, w=P(10), h=P(11);
+    bool simple=OP==40 && P(16)==3 && P(17)==3 && P(18)==1
+        && P(19)==1 && P(20)==1 && P(22)==1 && P(23)==1 && P(26)==0
+        && P(12)==1 && w==P(13) && h==P(14) && B>=0;
+    int px=0,py=0;
+    if(simple) { px=col%w; py=col/w; }
+    MAT_D acc[2][2];
+    [[unroll]] for (int i=0;i<2;i++)
+        [[unroll]] for (int j=0;j<2;j++) acc[i][j]=MAT_D(0.);
+    for(int t=0;t<k;t+=16) {
+        [[unroll]] for(int j=0;j<8;j++) {
+            int r=r0+l/16+8*j, q=t+l%16;
+            int a=((OP==41 ? batch*m : 0)+r)*k+q;
+            float u=0.;
+            if(r<m && q<k)
+                u=OP==40 && P(27)!=0 ? linked(a) : getv(A,a);
+            ml[l+j*128]=float16_t(u);
+            int v=t+l/64+2*j;
+            float z=0.;
+            if(col<n && v<k) {
+                if(simple) {
+                    int dx=v%3-1, dy=(v/3)%3-1;
+                    if(uint(px+dx)<uint(w) && uint(py+dy)<uint(h))
+                        z=uintBitsToFloat(data[B+(batch*P(25)+v/9)*n+col+dy*w+dx]);
+                } else if(OP==40) z=column(batch,v,col);
+                else if(P(27)!=0) z=linked(col*k+v);
+                else z=getv(B,(batch*k+v)*n+col);
+            }
+            mr[l+j*128]=float16_t(z);
+        }
+        barrier();
+        MAT_A a[2];
+        MAT_B b[2];
+        [[unroll]] for(int i=0;i<2;i++) {
+            coopMatLoad(a[i],ml,(ar+i*16)*16,16,gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(b[i],mr,bc+i*16,64,gl_CooperativeMatrixLayoutRowMajor);
+        }
+        [[unroll]] for(int i=0;i<2;i++)
+            [[unroll]] for(int j=0;j<2;j++)
+                acc[i][j]=coopMatMulAdd(a[i],b[j],acc[i][j]);
+        barrier();
+    }
+    [[unroll]] for(int i=0;i<2;i++)
+        [[unroll]] for(int j=0;j<2;j++)
+            coopMatStore(acc[i][j],result,(ar+i*16)*64+bc+j*16,64,gl_CooperativeMatrixLayoutRowMajor);
+    barrier();
+    for(int i=l; i<4096; i+=128) {
+        int r=r0+i/64;
+        if(r<m && col<n)
+            put(outputIndex(batch*m+r,col),scaled(result[i],col)+(C==NONE ? 0. : getv(C,OP==41 ? col : r)));
+    }
+}
+#elif defined(GEMM)
+layout(local_size_x=16, local_size_y=16) in;
+shared float lhs[32][16];
+shared float rhs[16][32];
+void main() {
+    int x = int(gl_LocalInvocationID.x), y = int(gl_LocalInvocationID.y);
+    int row = int(gl_WorkGroupID.y)*32+y, col = (int(gl_WorkGroupID.x)+groupOffset)*32+x;
+    int m=P(6), n=P(7), k=P(8), batch=int(gl_WorkGroupID.z);
+    vec4 acc = vec4(0);
+    for (int t=0; t<k; t+=16) {
+        for (int i=0;i<32;i+=16) {
+            lhs[y+i][x] = row+i<m && t+x<k ?
+                (OP==40 && P(27)!=0 ? linked((row+i)*k+t+x)
+                     : getv(A, ((OP==41 ? batch*m : 0)+row+i)*k+t+x)) : 0.;
+            rhs[y][x+i] = col+i<n && t+y<k ?
+                (OP==40 ? column(batch,t+y,col+i)
+                 : P(27)!=0 ? linked((col+i)*k+t+y) : getv(B,(batch*k+t+y)*n+col+i)) : 0.;
+        }
+        barrier();
+        for (int j=0;j<16;j++) {
+            acc = fma(vec2(lhs[y][j],lhs[y+16][j]).xxyy,
+                      vec2(rhs[j][x],rhs[j][x+16]).xyxy,acc);
+        }
+        barrier();
+    }
+    for (int i=0;i<4;i++) {
+        int r=row+(i/2)*16, c=col+(i%2)*16;
+        if (r<m && c<n)
+            put(outputIndex(batch*m+r,c), scaled(acc[i],c)+(C==NONE ? 0. : getv(C,OP==41 ? c : r)));
+    }
+}
+#elif defined(RGB)
+// Three output channels leave most of a square matrix tile idle. Lanes
+// share the same filters and walk consecutive image columns instead.
+layout(local_size_x=64) in;
+void main() {
+    int p=(int(gl_WorkGroupID.x)+groupOffset)*64+int(gl_LocalInvocationID.x);
+    int batch=int(gl_WorkGroupID.z), n=P(7), k=P(8), w=P(10), h=P(11);
+    if (p>=n) return;
+    int px=p%w, py=p/w;
+    vec3 sum=vec3(0.);
+    for(int ch=0;ch<P(25);ch++) {
+        int base=(batch*P(25)+ch)*n;
+        for(int y=0;y<3;y++) {
+            if(uint(py+y-1)>=uint(h)) continue;
+            for(int x=0;x<3;x++) {
+                if(uint(px+x-1)>=uint(w)) continue;
+                int t=ch*9+y*3+x;
+                vec3 f=P(27)==0 ? vec3(getv(A,t),getv(A,k+t),getv(A,k*2+t))
+                                : vec3(linked(t),linked(k+t),linked(k*2+t));
+                sum=fma(vec3(getv(B,base+p+(y-1)*w+x-1)),f,sum);
+            }
+        }
+    }
+    for(int c=0;c<3;c++)
+        put((batch*3+c)*n+p,sum[c]+(C==NONE ? 0. : getv(C,c)));
+}
+#elif defined(GROUP)
+// VAE GroupNorm has very long groups. Reduce 2048 samples independently,
+// then combine their means and variances without subtracting large squares.
+layout(local_size_x=128) in;
+layout(binding=2,std430) buffer Moments { vec2 moments[]; };
+shared float partial[128];
+float sumGroup(float v) {
+    int l=int(gl_LocalInvocationID.x);
+    barrier();
+    partial[l]=v;
+    barrier();
+    for(int s=64;s>0;s/=2) {
+        if(l<s) partial[l]+=partial[l+s];
+        barrier();
+    }
+    return partial[0];
+}
+void main() {
+    int l=int(gl_LocalInvocationID.x);
+    int g=int(gl_WorkGroupID.x+gl_NumWorkGroups.x*gl_WorkGroupID.y);
+    int step=B/2048, first=P(31)/2, stats=first+COUNT/2048;
+    if(groupOffset==1) {
+        float t=0.;
+        for(int j=l;j<step;j+=128) t+=moments[first+g*step+j].x;
+        float mean=sumGroup(t)/float(step);
+        t=0.;
+        for(int j=l;j<step;j+=128) {
+            vec2 m=moments[first+g*step+j];
+            t+=m.y+(m.x-mean)*(m.x-mean);
+        }
+        float v=sumGroup(t)/float(step);
+        if(l==0) moments[stats+g]=vec2(mean,inversesqrt(v+intBitsToFloat(C)));
+        return;
+    }
+    if(g>=COUNT/2048) return;
+    int p=g*2048+l;
+    if(groupOffset==0) {
+        float v[16], t=0.;
+        for(int i=0;i<16;i++) {
+            v[i]=getv(A,p+i*128);
+            t+=v[i];
+        }
+        float mean=sumGroup(t)/2048.;
+        t=0.;
+        for(int i=0;i<16;i++) t+=(v[i]-mean)*(v[i]-mean);
+        float variance=sumGroup(t)/2048.;
+        if(l==0) moments[first+g]=vec2(mean,variance);
+        return;
+    }
+    vec2 m=moments[stats+g/step];
+    for(int i=p;i<p+2048;i+=128) {
+        int ch=i/P(9)%P(8);
+        float v=(getv(A,i)-m.x)*m.y;
+        v=v*getv(P(6),ch)+getv(P(7),ch);
+        put(i,P(30)==1 ? v/(1.+exp(-v)) : v);
+    }
+}
+#elif defined(NORM)
+layout(local_size_x=128) in;
+shared float tmp[128];
+float reduce(float v, bool maximum) {
+    int l=int(gl_LocalInvocationID.x);
+    barrier();
+    tmp[l]=v;
+    barrier();
+    for (int s=64;s>0;s/=2) {
+        if (l<s) tmp[l]=maximum ? max(tmp[l],tmp[l+s]) : tmp[l]+tmp[l+s];
+        barrier();
+    }
+    return tmp[0];
+}
+void main() {
+    int g=int(gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x);
+    int l=int(gl_LocalInvocationID.x);
+    int len=B, stepSize=OP==51 ? C : 1;
+    if (g>=COUNT/len) return;
+    int p=(g/stepSize)*stepSize*len+g%stepSize;
+    if (OP==53) {
+        // Strided heads share the QKV buffer. Read each element once.
+        int src=(g/P(7))*P(8)+(g%P(7))*len;
+        float x=getv(A,src+l);
+        float ss=reduce(x*x,false);
+        put(p+l,x*inversesqrt(ss/float(len)+intBitsToFloat(C))*getv(P(6),l));
+        return;
+    }
+    float sum=OP==51 ? -3.402823e38 : 0.;
+    for(int j=l;j<len;j+=128) {
+        float v=getv(A,p+j*stepSize);
+        sum=OP==51 ? max(sum,v) : sum+v;
+    }
+    float mean=reduce(sum,OP==51)/(OP==51 ? 1. : float(len));
+    if (OP==52) mean=0.;
+    sum=0.;
+    for(int j=l;j<len;j+=128) {
+        float v=getv(A,p+j*stepSize)-mean;
+        sum+=OP==51 ? exp(v) : v*v;
+    }
+    float total=reduce(sum,false);
+    for(int j=l;j<len;j+=128) {
+        int i=p+j*stepSize;
+        float v=getv(A,i)-mean;
+        if (OP==51) {
+            v=exp(v)/total;
+        } else {
+            v*=inversesqrt(total/float(len)+intBitsToFloat(C));
+            int ch=OP==52 || P(8)==1 ? j : (i/P(9))%P(8);
+            if (P(6)!=NONE) v*=getv(P(6),ch)+(OP==52 ? 1. : 0.);
+            if (P(7)!=NONE) v+=getv(P(7),ch);
+        }
+        put(i,v);
+    }
+}
+#else
+layout(local_size_x=256) in;
+float pixel(int p, int base, int x, int y, int w, int h) {
+    if (x<0 || x>=w || y<0 || y>=h) return 0.;
+    return getv(p,base+y*w+x);
+}
+float sample2d(int p,int base,float x,float y,int w,int h,bool border) {
+    if (border) {
+        x=clamp(x,0.,float(w-1));
+        y=clamp(y,0.,float(h-1));
+    }
+    int u=int(floor(x)), v=int(floor(y));
+    return mix(mix(pixel(p,base,u,v,w,h),pixel(p,base,u+1,v,w,h),fract(x)),
+               mix(pixel(p,base,u,v+1,w,h),pixel(p,base,u+1,v+1,w,h),fract(x)),fract(y));
+}
+void splat(int i,float v) {
+    bool hi=split!=0 && i>=split;
+    uint old=hi ? atomicAdd(tail[i-split],0u) : atomicAdd(data[i],0u), prev;
+    do {
+        prev=old;
+        uint bits=floatBitsToUint(uintBitsToFloat(prev)+v);
+        old=hi ? atomicCompSwap(tail[i-split],prev,bits) : atomicCompSwap(data[i],prev,bits);
+    } while(old!=prev);
+}
+float gelu(float x) {
+    // Abramowitz-Stegun 7.1.26, normal CDF via erf.
+    float a=abs(x)*0.70710678118;
+    float t=1./(1.+0.3275911*a);
+    float e=1.-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*exp(-a*a);
+    return 0.5*x*(1.+sign(x)*e);
+}
+void main() {
+    int i=int(gl_GlobalInvocationID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x*256);
+    if(i>=COUNT) return;
+    float v=0.;
+    switch(OP) {
+    case 1: v=rgb[i]; break;
+    case 2: rgb[i]=getv(A,i); if(i==COUNT-1) rgb[rgb.length()-1]=1.; return;
+    case 3: case 4: {
+        int j=i, offset=0;
+        for(int d=B-1;d>=0;d--) {
+            offset+=j%P(5+d)*P(5+B+d);
+            j/=P(5+d);
+        }
+        if(OP==4) { put(offset,getv(A,i)); return; }
+        v=getv(A,offset); break;
+    }
+    case 5: put(i/B*C+i%B,getv(A,i)); return;
+    case 6: {
+        int off=i/C*B*C+i%C;
+        for(int j=0;j<B;j++){
+            float z=getv(A,off+j*C);
+            if (P(6)==3) v=j==0 ? z : max(v,z);
+            else v+=P(6)==2 ? z*z : z;
+        }
+        if(P(6)==1) v/=float(B);
+        if(P(6)==2) v=sqrt(v);
+        break;
+    }
+    case 7: {
+        int w=P(6), h=P(7);
+        vec2 xy=vec2(i%w,i/w%h);
+        xy=P(8)==1 ? xy*vec2(B-1,C-1)/vec2(max(w-1,1),max(h-1,1))
+                   : (xy+0.5)*vec2(B,C)/vec2(w,h)-0.5;
+        v=sample2d(A,i/(w*h)*B*C,xy.x,xy.y,B,C,true); break;
+    }
+    case 8: {
+        int w=C,h=P(6), hw=P(7), p=(i/hw/P(8)*hw+i%hw)*2;
+        float x=(getv(B,p)+1.)*0.5*float(w-1), y=(getv(B,p+1)+1.)*0.5*float(h-1);
+        v=sample2d(A,i/hw*w*h,x,y,w,h,P(9)==1); break;
+    }
+    case 9: {
+        int j=i/(B/2)*2*B+i%(B/2)*2;
+        v=(getv(A,j)+getv(A,j+1)+getv(A,j+B)+getv(A,j+B+1))*0.25; break;
+    }
+    case 10: {
+        int s=P(6), w=B*s, h=C*s, x=i%w,y=i/w%h;
+        v=getv(A,((i/(w*h)*s+y%s)*s+x%s)*B*C+y/s*B+x/s); break;
+    }
+    case 11: {
+        int t=i/(B*C)%9;
+        v=pixel(A,i/(B*C*9)*B*C,i%B+t%3-1,i/B%C+t/3-1,B,C); break;
+    }
+    case 12: {
+        int h=P(6), x=(i/B%C+C-P(8))%C, y=(i/B/C%h+h-P(7))%h;
+        v=getv(A,((i/B/C/h*h+y)*C+x)*B+i%B); break;
+    }
+    case 13: v=getv(A,((i/B)^1)*B+i%B); break;
+    case 14: v=getv(A,i/B/C*B+i%B); break;
+    case 15: v=getv(B,i)!=0. ? getv(C,0) : getv(A,i); break;
+    case 16: {
+        float x=getv(A,(P(6)&1)!=0 ? 0 : i), y=getv(B,(P(6)&2)!=0 ? 0 : i);
+        switch(C) {
+        case 0:v=x+y;break;
+        case 1:v=x-y;break;
+        case 2:v=x*y;break;
+        case 3:v=x/y;break;
+        case 4:v=float(x>y);break;
+        case 5:v=y==2. ? x*x : pow(x,y);break;
+        }
+        break;
+    }
+    case 17:v=getv(A,i);break;
+    case 18: {
+        float x=getv(A,i);
+        switch(B) {
+        case 0:v=max(0.,x);break;
+        case 1:v=x>=0. ? x : x*intBitsToFloat(C);break;
+        case 2:v=-x;break;
+        case 3:v=abs(x);break;
+        // Some tanh implementations overflow on large alignment offsets.
+        case 4:v=tanh(clamp(x,-10.,10.));break;
+        case 5:v=1./(1.+exp(-x));break;
+        case 6:v=exp(x);break;
+        case 7:v=gelu(x);break;
+        case 8:v=clamp(x,intBitsToFloat(C),intBitsToFloat(P(6)));break;
+        case 9:v=x/(1.+exp(-x));break;
+        case 10:v=inversesqrt(x);break;
+        case 11:v=sqrt(x);break;
+        case 12:v=1./x;break;
+        case 13:v=sin(x);break;
+        case 14:v=cos(x);break;
+        }
+        break;
+    }
+    case 19:break;
+    case 20: {
+        int w=P(6),h=P(7),hw=w*h,p=i%hw,ch=i/hw;
+        vec2 xy=vec2(p%w,p/w)+vec2(getv(B,p),getv(B,p+hw));
+        if(any(isnan(xy)) || any(isinf(xy))) return;
+        ivec2 pos=ivec2(floor(xy));
+        vec2 f=fract(xy);
+        float value=(ch==P(8) ? 1. : getv(A,i))*(P(9)==1 ? getv(C,p) : exp(getv(C,p)));
+        for(int t=0;t<4;t++) {
+            int x=pos.x+t%2,y=pos.y+t/2;
+            if(x>=0 && x<w && y>=0 && y<h) {
+                float wt=(t%2==0 ? 1.-f.x : f.x)*(t/2==0 ? 1.-f.y : f.y);
+                splat(DST+ch*hw+y*w+x,value*wt);
+            }
+        }
+        return;
+    }
+    case 21: {
+        float weight=getv(A,B+i%C);
+        v=getv(A,i)/(P(6)==1 ? (weight==0. ? 1. : weight) : weight+1e-7);
+        break;
+    }
+    case 32: {
+        int plane=i/((B+2)*(C+2)), x=abs(i%(B+2)-1), y=abs(i/(B+2)%(C+2)-1);
+        v=getv(A,(plane*C+min(y,2*C-2-y))*B+min(x,2*B-2-x));
+        break;
+    }
+    case 35: {
+        int w=P(6), h=P(7), plane=i/(w*h), c=plane%P(8);
+        v=getv(C,c);
+        for (int k=0;k<9;k++)
+            v+=pixel(A,plane*w*h,i%w+k%3-1,i/w%h+k/3-1,w,h)*getv(B,c*9+k);
+        break;
+    }
+    case 41: {
+        int m=P(6), n=P(7), k=P(8), row=i/n, col=i%n;
+        int b=row/m*k*n+col;
+        for(int j=0;j<k;j++) v=fma(getv(A,row*k+j),getv(B,b+j*n),v);
+        if(C!=NONE) v+=getv(C,col);
+        break;
+    }
+    case 36: {
+        int ch=P(6), y=i/ch/P(8)%P(7), x=i/ch%P(8), b=i/ch/P(8)/P(7);
+        if (x<C && y<B) v=getv(A,((b*B+y)*C+x)*ch+i%ch);
+        break;
+    }
+    case 34: {
+        int c=i/P(6)%P(7);
+        v=getv(A,i)*getv(B,c)+getv(C,c);
+        break;
+    }
+    case 33: {
+        float x=getv(A,i);
+        v=x>=0. ? x : x*getv(B,i/C%P(6));
+        break;
+    }
+    case 22: {
+        int p=i/((B+1)*(C+1));
+        v=pixel(A,p*B*C,i%(B+1),i/(B+1)%(C+1),B,C); break;
+    }
+    case 23:v=getv(A,int(getv(B,i/C))*C+i%C);break;
+    case 24: {
+        int p=(i/(C*P(6))*C+i%C)*2;
+        v=getv(A,i&~1)*getv(B,p)+getv(A,i|1)*getv(B,p+1);break;
+    }
+    case 25: {
+        // GMFlow local correlation. All lanes sample the same displacement.
+        int w=C,h=P(6),hw=w*h,p=i%hw,t=i/hw;
+        ivec2 pos=ivec2(p%w+t%9-4,p/w+t/9-4);
+        i=p*81+t;
+        if(any(lessThan(pos,ivec2(0))) || any(greaterThanEqual(pos,ivec2(w,h)))) {
+            v=-1e9;
+            break;
+        }
+        vec2 center=vec2(w-1,h-1)*0.5;
+        precise vec2 uv=(vec2(pos)-center)/center;
+        precise vec2 xy=(uv+1.)*center;
+        for(int ch=0;ch<P(7);ch++)
+            v=fma(getv(A,ch*hw+p), sample2d(B,ch*hw,xy.x,xy.y,w,h,false),v);
+        v/=sqrt(float(P(7)));
+        break;
+    }
+    case 26: {
+        int hw=B*C,p=i%hw,coord=i<hw ? p%B : p/B;
+        for(int j=0;j<81;j++)
+            v=fma(getv(A,p*81+j),float(coord+(i<hw ? j%9 : j/9)-4),v);
+        v-=float(coord);
+        break;
+    }
+    case 27: {
+        uint mask=weights[baseWeight+(~B)+i/32];
+        v=getv(A,i)-float((mask>>(i%32))&1u)*100.;
+        break;
+    }
+    case 31: {
+        float a=getv(A,i);
+        v=(a/(1.+exp(-a)))*getv(B,i);break;
+    }
+    case 28:v=getv(A,i)*getv(B,i%C);break;
+    case 29: {
+        int row=i*2/C, j=i*2%C;
+        int p=(row/P(6)*C+j)*2;
+        int q=row*P(7)+j;
+        float a=getv(A,q), b=getv(A,q+1);
+        put(q,  a*getv(B,p)+b*getv(B,p+1));
+        put(q+1,a*getv(B,p+2)+b*getv(B,p+3));
+        return;
+    }
+    case 30: {
+        int w=P(6),h=P(7),hw=w*h,stepSize=P(10)>0 ? P(10) : hw;
+        int p=i%stepSize+P(9),ch=i/stepSize/9,t=i/stepSize%9;
+        int j=(ch/P(8)*9+t)*hw;
+        float x=float(p%w+t%3-1)+getv(B,j*2+hw+p);
+        float y=float(p/w+t/3-1)+getv(B,j*2+p);
+        v=sample2d(A,ch*hw,x,y,w,h,false)*getv(C,j+p);break;
+    }
+    }
+    put(i,v);
+}
+#endif

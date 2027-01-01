@@ -8,7 +8,9 @@ anyhow = "1"
 ash = "0.38"
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 clap = { version = "4", features = ["derive"] }
+libloading = "0.8"
 half = { version = "2", features = ["bytemuck"] }
+memmap2 = "0.9"
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "api-24", "directml", "half"] }
 prost = "0.14"
 serde_json = "1"
@@ -16,5 +18,4 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
-libloading = "0.8"
 windows = { version="0.62", features=["Win32_Security","Win32_Graphics_Direct3D11","Win32_Graphics_Direct3D12","Win32_Graphics_Direct3D_Fxc","Win32_Graphics_Dxgi_Common","Win32_Graphics_Dxgi","Win32_Media","Win32_System_Threading"] }

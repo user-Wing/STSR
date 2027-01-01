@@ -1,0 +1,54 @@
+#version 450
+// One workgroup per query and head. Keys and values are plane-major.
+layout(local_size_x=64) in;
+layout(binding=0,std430) readonly buffer Q {float q[];};
+layout(binding=1,std430) readonly buffer K {float k[];};
+layout(binding=2,std430) readonly buffer V {float v[];};
+layout(binding=3,std430) writeonly buffer Y {float y[];};
+layout(push_constant) uniform Params {int width,height,planes,heads,groups,dim,mode,offset;};
+shared float score[64];
+shared int indices[64];
+void main(){
+ int lane=int(gl_LocalInvocationID.x),head=int(gl_WorkGroupID.y);
+ int row=int(gl_WorkGroupID.x)+offset;
+ int qi=(row*heads+head)*dim;
+ int n=width*height;
+ float peak=-3.402823e38,den=0.;
+ vec2 acc=vec2(0.);
+ for(int p=0;p<planes;p++){
+   int size=(mode==2&&p>=2)?24:48;
+   ivec2 grid=ivec2(width,height),center=ivec2(row%width,row/width);
+   ivec2 extent=ivec2(size),lo=center-extent/2;
+   if(mode==0){
+     extent=min(grid,ivec2(40,22));
+     lo=clamp(center-extent/2,ivec2(0),grid-extent);
+   }else if(mode==1){
+     lo=ivec2(0);extent=ivec2(512,1);
+   }else{
+     extent=min(lo+extent,grid)-max(lo,ivec2(0));
+     lo=max(lo,ivec2(0));
+   }
+   int count=extent.x*extent.y;
+   for(int start=0;start<count;start+=64){
+     int t=start+lane;
+     if(t<count){
+       ivec2 xy=lo+ivec2(t%extent.x,t/extent.x);
+       int ki=((p*n+xy.y*width+xy.x)*groups+head/(heads/groups))*dim;
+       float s=0.;
+       for(int d=0;d<dim;d++)s+=q[qi+d]*k[ki+d];
+       indices[lane]=ki;
+       score[lane]=s*inversesqrt(float(dim));
+     }
+     barrier();
+     for(int j=0;j<min(64,count-start);j++){
+       float m=max(peak,score[j]),old=exp(peak-m),cur=exp(score[j]-m);
+       int vi=indices[j]+lane;
+       acc=acc*old+cur*vec2(v[vi],dim==128?v[vi+64]:0.);
+       den=den*old+cur;peak=m;
+     }
+     barrier();
+   }
+ }
+ y[qi+lane]=acc.x/den;
+ if(dim==128)y[qi+lane+64]=acc.y/den;
+}

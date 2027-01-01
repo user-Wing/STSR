@@ -118,7 +118,7 @@ pub fn choose_lane(has_foreground: bool, has_future_full: bool) -> Option<JobLan
 pub struct LiveBuffer {
     pub target_frames: usize,
     pub preload_secs: f64,
-    /// Hard cap on queued + writer-owned frames. The surplus above
+    /// Hard cap on completed frames waiting for the writer. The surplus above
     /// `target_frames` is the burst reserve: fast low-motion windows fill it,
     /// and expensive windows later drain it instead of missing a deadline.
     pub max_frames: usize,
@@ -156,13 +156,16 @@ impl LiveBuffer {
     /// Wait for writer/delivery backpressure to make room. Called by the
     /// producer before publishing a finished window, so hot windows can fill
     /// the reserve but cannot grow the 4K ring without bound and exhaust RAM.
-    pub fn wait_for_room(&self, frames: usize) {
+    pub fn wait_for_room(&self, frames: usize, target: usize) -> bool {
+        let limit = target.min(self.max_frames);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while self.queued_frames().saturating_add(frames) > self.max_frames
-            && std::time::Instant::now() < deadline
-        {
+        while self.queued_frames().saturating_add(frames) > limit {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
             std::thread::sleep(std::time::Duration::from_micros(250));
         }
+        true
     }
 
     pub fn take_queued(&self, frames: usize) {

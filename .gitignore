@@ -1,4 +1,21 @@
-/target/
+target/
 __pycache__/
 *.pyc
 
+# External model files
+*.vksr
+*.tvk
+*.rifevk
+*.a4kvk
+*.vsrhlsl
+*.stellium
+*.compact
+*.safetensors
+*.pth
+*.pt
+*.pkl
+*.ckpt
+*.onnx
+*.gguf
+*.npz
+*.bin

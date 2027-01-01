@@ -1,0 +1,90 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_control_flow_attributes : require
+
+// CoreExpert 20261204 has a single active expert. A block's second
+// convolution writes back to the same locations as its identity branch.
+layout(local_size_x=32) in;
+layout(std430, binding=0) readonly buffer X { float16_t x[]; };
+layout(std430, binding=1) readonly buffer W { float16_t w[]; };
+layout(std430, binding=2) buffer Y { float16_t y[]; };
+layout(std430, binding=3) readonly buffer P { float p[]; };
+layout(push_constant) uniform Plan {
+    uint width, height, weight, param, mode, offset, inputBase, outputBase;
+} pc;
+#define A coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseA>
+#define B coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseB>
+#define D coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+#define H coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
+#define RM gl_CooperativeMatrixLayoutRowMajor
+#define ROWS 4
+#if OC == 16
+#define GROUPS 1
+#elif IC == 320 && OC == 320
+#define GROUPS 4
+#else
+#define GROUPS 2
+#endif
+void main() {
+    uint stride = pc.width + 2;
+    uint base = pc.offset + gl_WorkGroupID.y * ROWS * stride + gl_WorkGroupID.x * 16;
+    uint outCh = gl_WorkGroupID.z * GROUPS * 16;
+    D acc[ROWS][GROUPS];
+    [[unroll]] for (int r=0; r<ROWS; r++)
+        [[unroll]] for (int j=0; j<GROUPS; j++) acc[r][j]=D(0.);
+    [[unroll]] for (uint dx=0; dx<K; dx++) {
+        // The last 16 channels of the wide activation are known padding.
+        [[dont_unroll]] for (uint i=0; i<min(IC,304); i+=16) {
+            A a[ROWS+K-1];
+            [[unroll]] for (uint r=0; r<ROWS+K-1; r++) {
+                uint pos = base + r*stride + dx + (K==1 ? stride+1 : 0);
+#if IC == 320
+                // Consecutive 16-channel vectors form a contiguous pixel stripe.
+                coopMatLoad(a[r],x,pos*16+i*stride*(pc.height+2),16,RM);
+#else
+                coopMatLoad(a[r],x,pc.inputBase+pos*IC+i,IC,RM);
+#endif
+            }
+            [[unroll]] for (uint dy=0; dy<K; dy++)
+                [[unroll]] for (uint j=0; j<GROUPS; j++) {
+                    B b;
+#if IC == 320 && OC == 320
+                    coopMatLoad(b,w,pc.weight+((K*dy+dx)*IC+i)*OC+(outCh+j*16)*16,16,RM);
+#else
+                    coopMatLoad(b,w,pc.weight+((K*dy+dx)*IC+i)*OC+outCh+j*16,OC,RM);
+#endif
+                    [[unroll]] for (int r=0; r<ROWS; r++)
+                        acc[r][j]=coopMatMulAdd(a[r+dy],b,acc[r][j]);
+                }
+        }
+    }
+    [[unroll]] for (uint j=0; j<GROUPS; j++) {
+        D bias, slope;
+        uint c=outCh+j*16;
+        coopMatLoad(bias,p,pc.param+c,OC,RM);
+        coopMatLoad(slope,p,pc.param+16*OC+c,OC,RM);
+        [[unroll]] for (uint r=0; r<ROWS; r++) {
+#if OC == 320
+            uint addr=(base+(r+1)*stride+1)*16+c*stride*(pc.height+2);
+            const uint pitch=16;
+#else
+            uint addr=(base+(r+1)*stride+1)*OC+c;
+            const uint pitch=OC;
+#endif
+            D v=acc[r][j]+bias;
+            if (pc.mode==1) {
+                for (int i=0; i<v.length(); i++)
+                    v[i]=max(v[i],0.)+min(v[i],0.)*slope[i];
+            } else if (pc.mode>=2) {
+                H skip;
+                uint src = pc.mode==2 ? 0 : (pc.width+2)*(pc.height+2)*320;
+                coopMatLoad(skip,y,src+addr,pitch,RM);
+                v = D(skip) + v * (pc.mode==2 ? 0.1 : 1.);
+            }
+            coopMatStore(H(v),y,pc.outputBase+addr,pitch,RM);
+        }
+    }
+}

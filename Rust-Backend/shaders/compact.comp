@@ -30,7 +30,7 @@
 #endif
 layout(std430,binding=0) readonly buffer X {V4 x[];};
 layout(std430,binding=1) readonly buffer W {V4 w[];};
-layout(std430,binding=2) writeonly buffer Y {V4 y[];};
+layout(std430,binding=2) buffer Y {V4 y[];};
 #else
 layout(std430,binding=0) readonly buffer X {S x[];};
 layout(std430,binding=1) readonly buffer W {S w[];};
@@ -52,6 +52,9 @@ layout(std430,binding=5) writeonly buffer OutputFrame {IO dst[];};
 #endif
 layout(push_constant) uniform Plan {
     uint width, height, channels, layer, last, nativeScale, scale, clipInput;
+#ifdef STELLIUM
+    uint inputs, outputs, kernel;
+#endif
 };
 
 vec3 rgb(ivec2 at) {
@@ -114,44 +117,73 @@ void main() {
 #elif defined(CONV)
 // 普通计算核。64 个线程共享 32 像素 × 16 输入与 16 输入 × 32 输出，每线程累加 4×4。
 layout(local_size_x=8,local_size_y=8) in;
-shared vec4 pixels[128];
-shared vec4 coeff[128];
+shared V4 pixels[128];
+shared V4 coeff[128];
 void main(){
     uint t=gl_LocalInvocationIndex, stride=width+2;
     uint first=gl_WorkGroupID.x*32, row=gl_WorkGroupID.y, group=gl_WorkGroupID.z*32;
     uint outC=group+gl_LocalInvocationID.x*4, x0=gl_LocalInvocationID.y*4;
+#ifdef STELLIUM
+    uint pitch=inputs/4, param=layer+outC;
+    uint weight=channels/4, srcBase=scale/4, dstBase=clipInput/4;
+#else
+    uint inputs=channels, outputs=channels, kernel=3;
     uint pitch=channels/4, param=layer*32*channels+outC;
+    uint weight=layer*9*channels*pitch, srcBase=0, dstBase=0;
+#endif
+    uint op=outputs/4;
     vec4 bias=vec4(0.);
-    if(outC<channels) bias=vec4(p[param],p[param+1],p[param+2],p[param+3]);
+    if(outC<outputs) bias=vec4(p[param],p[param+1],p[param+2],p[param+3]);
     vec4 acc[4]=vec4[4](bias,bias,bias,bias);
-    for(uint k=0;k<9;k++) for(uint ic=0;ic<channels;ic+=16){
+    uint validInputs=inputs;
+#ifdef STELLIUM
+    if(inputs==320) validInputs=304;
+#endif
+    for(uint k=0;k<kernel*kernel;k++) for(uint ic=0;ic<validInputs;ic+=16){
         for(uint j=t;j<128;j+=64){
             uint col=first+j/4;
-            uint at=(row+k/3)*stride+col+k%3;
-            pixels[j]=col<width?vec4(x[at*pitch+ic/4+j%4]):vec4(0.);
-            uint off=((layer*9+k)*channels+ic+j/8)*pitch+outC/4;
-            coeff[j]=outC<channels?vec4(w[off]):vec4(0.);
+            uint at=(row+k/3)*stride+col+k%3+(kernel==1?stride+1:0);
+            pixels[j]=col<width?x[srcBase+at*pitch+ic/4+j%4]:V4(0.);
+            uint off=weight+((k*inputs+ic+j/8)*op+outC/4);
+            coeff[j]=outC<outputs?w[off]:V4(0.);
         }
         barrier();
+#if BITS == 16
+        V4 partial[4]=V4[4](V4(0.),V4(0.),V4(0.),V4(0.));
+#endif
         for(uint q=0;q<4;q++){
-            vec4 a[4];
+            V4 a[4];
             for(uint i=0;i<4;i++) a[i]=pixels[(x0+i)*4+q];
             for(uint j=0;j<4;j++){
-                vec4 b=coeff[(q*4+j)*8+gl_LocalInvocationID.x];
+                V4 b=coeff[(q*4+j)*8+gl_LocalInvocationID.x];
+#if BITS == 16
+                for(uint i=0;i<4;i++) partial[i]+=a[i][j]*b;
+#else
                 for(uint i=0;i<4;i++) acc[i]+=a[i][j]*b;
+#endif
             }
         }
+#if BITS == 16
+        for(uint i=0;i<4;i++) acc[i]+=vec4(partial[i]);
+#endif
         barrier();
     }
-    if(outC>=channels) return;
-    uint off=param+16*channels;
+    if(outC>=outputs) return;
+    uint off=param+16*outputs;
     vec4 slope=vec4(p[off],p[off+1],p[off+2],p[off+3]);
     for(uint i=0;i<4;i++){
         uint col=first+x0+i;
         if(col>=width) return;
         vec4 z=acc[i];
+        uint index=((row+1)*stride+col+1)*op+outC/4;
+#ifdef STELLIUM
+        if(last==1) z=max(z,vec4(0.))+min(z,vec4(0.))*slope;
+        if(last==2) z=vec4(y[index])+.1*z;
+        if(last==3) z+=vec4(y[(width+2)*(height+2)*80+index]);
+#else
         if(layer!=last) z=max(z,vec4(0.))+min(z,vec4(0.))*slope;
-        y[((row+1)*stride+col+1)*pitch+outC/4]=V4(z);
+#endif
+        y[dstBase+index]=V4(z);
     }
 }
 #elif defined(MATRIX)
@@ -160,7 +192,9 @@ void main(){
 #define GROUPS 4
 
 #else
-#if defined(STREAM) && !defined(VERTICAL)
+#if defined(STREAM) && defined(VERTICAL) && CH==64
+#define ROWS 6
+#elif defined(STREAM) && !defined(VERTICAL)
 #define ROWS 4
 #else
 #define ROWS 2
@@ -180,6 +214,10 @@ layout(local_size_x=32) in;
 #define H coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>
 void main(){
     uint stride=width+2, base=gl_WorkGroupID.y*ROWS*stride+gl_WorkGroupID.x*16;
+#ifdef STREAM
+    // Sparse matrices use the two unused scale fields for a subregion.
+    if (nativeScale==0u) base+=scale;
+#endif
     uint outCh=gl_WorkGroupID.z*(GROUPS*16);
     D acc[ROWS][GROUPS];
     UNROLL for(int r=0;r<ROWS;r++) UNROLL for(int j=0;j<GROUPS;j++) acc[r][j]=D(0.);

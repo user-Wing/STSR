@@ -1,5 +1,5 @@
 use crate::Args;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -37,6 +37,7 @@ pub struct Source {
     pub sar: [u32; 2],
     rgb: bool,
     matrix: &'static str,
+    pub left_420p10: bool,
 }
 
 fn ratio(s: &str) -> Option<[u32; 2]> {
@@ -47,9 +48,9 @@ fn ratio(s: &str) -> Option<[u32; 2]> {
 
 impl Source {
     /// True when the input can use the in-process software 4:2:0 packed
-    /// decoder: non-RGB BT.709 with even dimensions.
+    /// decoder without format conversion. Only left-sited limited 420p10 BT.709 is valid.
     pub fn native420_supported(&self) -> bool {
-        !self.rgb && self.matrix == "709" && self.w.is_multiple_of(2) && self.h.is_multiple_of(2)
+        self.left_420p10 && self.w.is_multiple_of(2) && self.h.is_multiple_of(2)
     }
 
     fn probe_cache_path(path: &Path) -> Option<PathBuf> {
@@ -88,6 +89,7 @@ impl Source {
                 _ => None,
             })
             && let Some(rgb) = v["rgb"].as_bool()
+            && let Some(left_420p10) = v["left_420p10"].as_bool()
         {
             return Ok(Self {
                 w: w as usize,
@@ -96,6 +98,7 @@ impl Source {
                 sar: [sn as u32, sd as u32],
                 rgb,
                 matrix,
+                left_420p10,
             });
         }
         let p = ff_tool("ffprobe")
@@ -169,6 +172,8 @@ impl Source {
             matrix,
             sar: ratio(prop("sample_aspect_ratio")).unwrap_or([1, 1]),
             rgb,
+            left_420p10: fmt == "yuv420p10le" && prop("color_range") == "tv"
+                && prop("chroma_location") == "left" && matrix == "709",
         };
         if let Some(cache) = Self::probe_cache_path(path) {
             let v = serde_json::json!({
@@ -178,6 +183,7 @@ impl Source {
                 "sar": source.sar,
                 "rgb": source.rgb,
                 "matrix": source.matrix,
+                "left_420p10": source.left_420p10,
             });
             if let Some(parent) = cache.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -254,6 +260,7 @@ pub struct Decoder {
 /// without the matching device FFmpeg returns a concrete startup error.
 pub fn stsr_decode_args(backend: &str) -> Vec<&'static str> {
     match backend {
+        "auto" if !cfg!(windows) => vec!["-hwaccel", "auto"],
         "auto" | "d3d11va" => vec!["-hwaccel", "d3d11va"],
         "d3d12va" => vec!["-hwaccel", "d3d12va"],
         "amf" => vec!["-hwaccel", "amf"],
@@ -324,12 +331,12 @@ impl Decoder {
         // delivery at ~200 fps) by calling libavcodec directly through the
         // small ffdec_shim DLL. Enabled with STSR_FFDEC=1 for native 4:2:0
         // STSR decodes; falls back to the FFmpeg CLI on any setup problem.
-        let rife_soft = opts.rife_vk && packed420;
+        let software_420 = packed420 && (opts.rife_vk || opts.direct());
         let use_shim = packed420
             && crate::ffdec::wanted()
-            && (matches!(opts.stsr_decode.as_str(), "software" | "d3d11va" | "auto") || rife_soft);
+            && (matches!(opts.stsr_decode.as_str(), "software" | "d3d11va" | "auto") || software_420);
         if use_shim && crate::ffdec::available() {
-            let hw = !rife_soft && matches!(opts.stsr_decode.as_str(), "d3d11va" | "auto");
+            let hw = !software_420 && matches!(opts.stsr_decode.as_str(), "d3d11va" | "auto");
             ensure!(
                 !source.rgb && source.matrix == "709",
                 "native 4:2:0 decode requires a non-RGB bt709 source"
@@ -362,7 +369,7 @@ impl Decoder {
         // plus download sustains ~500 fps on the 780M when the conversion
         // filter gets enough threads.
         let hw420 = packed420
-            && !rife_soft
+            && !software_420
             && matches!(opts.stsr_decode.as_str(), "d3d11va" | "auto");
         let mut cmd = ff_tool("ffmpeg");
         cmd.args(["-nostdin", "-v", "error", "-noautorotate"]);
@@ -381,10 +388,10 @@ impl Decoder {
             2
         };
         cmd.args(["-filter_threads", &filter_threads.to_string()]);
-        if !opts.stsr {
+        if !opts.stsr && !opts.decode_bench {
             cmd.arg("-noauto_conversion_filters");
         }
-        if opts.stsr {
+        if opts.stsr || opts.decode_bench {
             cmd.args(stsr_decode_args(&opts.stsr_decode));
         }
         if hw420 {
@@ -518,9 +525,9 @@ impl Decoder {
             return Ok(None);
         }
         let mut frame = std::mem::take(&mut self.yuv);
-        let got = self.read_into(&mut frame)?;
+        let got = self.read_into(&mut frame);
         self.yuv = frame;
-        if !got {
+        if !got? {
             return Ok(None);
         }
         Ok(Some(&self.yuv))
@@ -528,7 +535,7 @@ impl Decoder {
 
     /// Fill `frame` with the next decoded frame. Handles both the in-process
     /// shim and the FFmpeg CLI pipe path, including the frame-count limit.
-    fn read_into(&mut self, frame: &mut [u16]) -> Result<bool> {
+    pub(crate) fn read_into(&mut self, frame: &mut [u16]) -> Result<bool> {
         if self.done {
             return Ok(false);
         }
@@ -640,7 +647,7 @@ pub fn scene_samples(yuv: &[u16]) -> Vec<f32> {
         .collect()
 }
 
-fn to_rgb(yuv: &[u16]) -> Vec<f32> {
+pub(crate) fn to_rgb(yuv: &[u16]) -> Vec<f32> {
     let n = yuv.len() / 3;
     let mut data = vec![0f32; 3 * n];
     let (r, q) = data.split_at_mut(n);
@@ -658,7 +665,7 @@ fn to_rgb(yuv: &[u16]) -> Vec<f32> {
     data
 }
 
-fn quantize(rgb: &[f32], out: &mut [u16], depth: u8) -> Result<()> {
+pub(crate) fn quantize(rgb: &[f32], out: &mut [u16], depth: u8) -> Result<()> {
     ensure!(rgb.len() == out.len(), "Output shape mismatch");
     let n = rgb.len() / 3;
     let (r, q) = rgb.split_at(n);
@@ -667,15 +674,35 @@ fn quantize(rgb: &[f32], out: &mut [u16], depth: u8) -> Result<()> {
     let (u, v) = q.split_at_mut(n);
     let mul = (1u32 << (depth - 8)) as f32;
     let code = |x: f32| (x * mul + 0.5).clamp(0., 256. * mul - 1.) as u16;
-    for i in 0..n {
-        let l = 0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i];
-        if !l.is_finite() {
-            bail!("Non-finite model output");
+    let convert = |start: usize, y: &mut [u16], u: &mut [u16], v: &mut [u16]| {
+        let len = y.len();
+        let r = &r[start..start + len];
+        let g = &g[start..start + len];
+        let b = &b[start..start + len];
+        let mut finite = true;
+        for i in 0..len {
+            let l = 0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i];
+            finite &= l.is_finite();
+            y[i] = code(16. + 219. * l);
+            u[i] = code(128. + (224. / 1.8556) * (b[i] - l));
+            v[i] = code(128. + (224. / 1.5748) * (r[i] - l));
         }
-        y[i] = code(16. + 219. * l);
-        u[i] = code(128. + (224. / 1.8556) * (b[i] - l));
-        v[i] = code(128. + (224. / 1.5748) * (r[i] - l));
-    }
+        finite
+    };
+    let finite = if n < 3840 * 1080 {
+        convert(0, y, u, v)
+    } else {
+        // At UHD, split the conversion while the renderer prepares the next frame.
+        std::thread::scope(|scope| {
+            let len = n / 2;
+            let (y0, y1) = y.split_at_mut(len);
+            let (u0, u1) = u.split_at_mut(len);
+            let (v0, v1) = v.split_at_mut(len);
+            let a = scope.spawn(|| convert(0, y0, u0, v0));
+            convert(len, y1, u1, v1) & a.join().unwrap()
+        })
+    };
+    ensure!(finite, "Non-finite model output");
     Ok(())
 }
 
@@ -712,8 +739,16 @@ fn pack_combo_420(src: &[u16], dst: &mut [u16], w: usize, h: usize) -> Result<()
     Ok(())
 }
 
+fn pack_y412(planes: &[u16], packed: &mut [u16]) {
+    let n = planes.len() / 3;
+    for (i, pixel) in packed.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        pixel.copy_from_slice(&[planes[n+i]<<4, planes[i]<<4, planes[2*n+i]<<4, 0xfff0]);
+    }
+}
+
 pub struct Output<W: Write> {
     writer: W,
+    y412: Option<Vec<u16>>,
     depth: u8,
     discard: bool,
     yuv: Vec<u16>,
@@ -805,11 +840,13 @@ impl<W: Write> Output<W> {
                 s.sar[0], s.sar[1]
             )
         };
-        if !opt.discard {
+        let raw = opt.y412;
+        if !raw && !opt.discard {
             writer.write_all(header.as_bytes())?;
         }
         Ok(Self {
             writer,
+            y412: raw.then(|| vec![0; w*h*4]),
             depth,
             discard: opt.discard,
             yuv: vec![0; w * h * 3],
@@ -881,10 +918,14 @@ impl<W: Write> Output<W> {
         } else {
             planes
         };
-        if self.combo420 {
-            pack_combo_420(mapped, &mut self.combo_buf, self.combo_w, self.combo_h)?;
+        if let Some(packed) = &mut self.y412 {
+            pack_y412(mapped, packed);
+            if !self.discard { self.writer.write_all(bytemuck::cast_slice(packed))?; }
+            self.count += 1;
+            return Ok(());
         }
-        let bytes: &[u8] = if self.combo420 {
+        let bytes: &[u8] = if self.combo420 && mapped.len() != self.combo_buf.len() {
+            pack_combo_420(mapped, &mut self.combo_buf, self.combo_w, self.combo_h)?;
             bytemuck::cast_slice(self.combo_buf.as_slice())
         } else {
             bytemuck::cast_slice(mapped)
@@ -909,7 +950,9 @@ impl<W: Write> Output<W> {
         Ok(())
     }
     pub fn send_yuv(&mut self, planes: &[u16]) -> Result<()> {
-        ensure!(planes.len() == self.yuv.len(), "Bad YUV shape");
+        ensure!(planes.len() == self.yuv.len() ||
+            (self.combo420 && self.neural.is_none() && self.hdr.is_none()
+                && planes.len() == self.combo_buf.len()), "Bad YUV shape");
         self.flush_frame(Some(planes), self.depth)
     }
     /// Optional Y4M frame parameter (leading space included), emitted by the
@@ -951,6 +994,47 @@ fn narrow<const SHIFT: u32>(frame: &[u16], out: &mut [u16]) {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "Requires FFmpeg, ffprobe and a two-frame or longer FUI_TEST_VIDEO"]
+    fn borrowed_and_recycled_frames_match() -> Result<()> {
+        use clap::Parser;
+        let path = std::env::var_os("FUI_TEST_VIDEO").context("Missing FUI_TEST_VIDEO")?;
+        let opt = Args::try_parse_from([std::ffi::OsString::from("enhance"), "--input".into(), path])?;
+        let src = Source::probe(&opt.input)?;
+        let mut a = Decoder::start(&opt, &src, None, 1)?;
+        let mut b = Decoder::start(&opt, &src, None, 1)?;
+        let mut buf = Vec::new();
+        for _ in 0..2 {
+            let frame = a.read_yuv()?.context("Missing borrowed frame")?;
+            buf = b.read_yuv_owned_with(buf)?.context("Missing recycled frame")?;
+            assert_eq!(frame.len(), src.w * src.h * 3);
+            assert!(frame == buf);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn large_planar_conversion_keeps_the_odd_tail_and_reports_invalid_pixels() {
+        let n = 3840 * 1080 + 1;
+        let mut rgb = vec![0.; 3 * n];
+        for plane in rgb.chunks_mut(n) {
+            plane[n / 2..].fill(1.);
+        }
+        let mut yuv = vec![0; 3 * n];
+        quantize(&rgb, &mut yuv, 12).unwrap();
+        assert!(yuv[..n / 2].iter().all(|&x| x == 256));
+        assert!(yuv[n / 2..n].iter().all(|&x| x == 3760));
+        assert!(yuv[n..].iter().all(|&x| x == 2048));
+        rgb[0] = f32::NAN;
+        assert!(quantize(&rgb, &mut yuv, 12).is_err());
+    }
+
+    #[test]
+    fn y412_uses_high_twelve_bits_in_uyva_order() {
+        let mut packed = [0; 8];
+        pack_y412(&[16, 4095, 2048, 2, 256, 1], &mut packed);
+        assert_eq!(packed, [0x8000, 0x100, 0x1000, 0xfff0, 0x20, 0xfff0, 0x10, 0xfff0]);
+    }
+    #[test]
     fn narrow_rounds_and_saturates() {
         let mut out = [0; 5];
         narrow::<6>(&[0, 31, 32, 4096, 65535], &mut out);
@@ -973,6 +1057,13 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn quantization_rejects_non_finite_channels() {
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(quantize(&[0., 0., value], &mut [0; 3], 12).is_err());
+        }
+    }
+
     #[test]
     fn levels() {
         for d in [10, 12, 16] {

@@ -1,4 +1,4 @@
-//! Native Vulkan RIFE 4.26 Heavy inference (FP16 storage/weights, FP32 accumulation).
+//! Native Vulkan RIFE 4.26 inference (FP16 storage/weights, FP32 reduction).
 //!
 //! One workspace engine is bound to a maximum padded shape (multiple of 64).
 //! `run(w, h, ..)` uses the first `w*h` elements of every buffer, so smaller
@@ -7,10 +7,10 @@
 #![allow(dead_code)]
 
 use anyhow::{Context, Result, ensure};
-use ash::{Device, Entry, Instance, vk};
+use ash::vk;
+use super::Compute;
 use std::{
     collections::HashMap,
-    ffi::CStr,
     fs,
     path::Path,
     ptr,
@@ -61,13 +61,6 @@ const P_WARP2: usize = 11;
 const P_FUSEWARP: usize = 12;
 const P_RE: usize = 13;
 const P_DECONV4: usize = 14;
-
-struct GpuBuffer {
-    buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
-    size: u64,
-    mapped: *mut u8,
-}
 
 #[derive(Clone, Copy)]
 struct Layer {
@@ -157,10 +150,7 @@ struct Op {
 }
 
 pub struct RifeNet {
-    _entry: Entry,
-    instance: Instance,
-    dev: Device,
-    queue: vk::Queue,
+    gpu: Compute,
     command_pool: vk::CommandPool,
     cmd: vk::CommandBuffer,
     fence: vk::Fence,
@@ -168,130 +158,12 @@ pub struct RifeNet {
     layout: vk::PipelineLayout,
     pool: vk::DescriptorPool,
     pipelines: Vec<vk::Pipeline>,
-    bufs: Vec<GpuBuffer>,
     ops: Vec<Op>,
     queries: vk::QueryPool,
     timestamp_period: f32,
     cache: HashMap<(usize, usize, u32), vk::CommandBuffer>,
     max_w: usize,
     max_h: usize,
-}
-
-fn create_device(
-    adapter: usize,
-) -> Result<(
-    Entry,
-    Instance,
-    Device,
-    vk::Queue,
-    u32,
-    vk::PhysicalDevice,
-    vk::PhysicalDeviceMemoryProperties,
-)> {
-    unsafe {
-        let entry = Entry::load()?;
-        let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
-        let instance = entry.create_instance(
-            &vk::InstanceCreateInfo::default().application_info(&app),
-            None,
-        )?;
-        let ph = *instance
-            .enumerate_physical_devices()?
-            .get(adapter)
-            .context("No such Vulkan adapter")?;
-        let info = instance.get_physical_device_properties(ph);
-        let family = instance
-            .get_physical_device_queue_family_properties(ph)
-            .iter()
-            .position(|p| p.queue_flags.contains(vk::QueueFlags::COMPUTE))
-            .context("No compute queue")? as u32;
-        let name = CStr::from_ptr(info.device_name.as_ptr()).to_string_lossy();
-        let mut f16 = vk::PhysicalDevice16BitStorageFeatures::default()
-            .storage_buffer16_bit_access(true)
-            .uniform_and_storage_buffer16_bit_access(true);
-        let mut f12 = vk::PhysicalDeviceVulkan12Features::default()
-            .shader_float16(true)
-            .shader_subgroup_extended_types(true);
-        let queue_info = [vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(family)
-            .queue_priorities(&[1.])];
-        let req = vk::DeviceCreateInfo::default()
-            .queue_create_infos(&queue_info)
-            .push_next(&mut f16)
-            .push_next(&mut f12);
-        let dev = instance.create_device(ph, &req, None)?;
-        let queue = dev.get_device_queue(family, 0);
-        let mem = instance.get_physical_device_memory_properties(ph);
-        eprintln!(
-            "Vulkan RIFE device: {name} family={family} storage16={} fp16={}",
-            f16.storage_buffer16_bit_access != 0,
-            f12.shader_float16 != 0
-        );
-        ensure!(
-            info.limits.max_storage_buffer_range as u64 >= 256 * 1024 * 1024,
-            "Vulkan device storage buffer range too small for RIFE workspace"
-        );
-        Ok((entry, instance, dev, queue, family, ph, mem))
-    }
-}
-
-fn find_memory(
-    mem: &vk::PhysicalDeviceMemoryProperties,
-    req: vk::MemoryRequirements,
-) -> Result<u32> {
-    use vk::MemoryPropertyFlags as F;
-    let need = F::HOST_VISIBLE | F::HOST_COHERENT;
-    let mut best: Option<(u32, u32)> = None;
-    for (i, ty) in mem.memory_types.iter().enumerate().take(mem.memory_type_count as usize) {
-        if req.memory_type_bits & (1 << i) == 0 || !ty.property_flags.contains(need) {
-            continue;
-        }
-        let mut score = 0u32;
-        if ty.property_flags.contains(F::HOST_CACHED) {
-            score += 10;
-        }
-        if ty.property_flags.contains(F::DEVICE_LOCAL) {
-            score += 1;
-        }
-        if best.is_none_or(|(_, s)| score > s) {
-            best = Some((i as u32, score));
-        }
-    }
-    best.map(|(i, _)| i).context("No host-visible coherent Vulkan memory")
-}
-
-fn create_buffer(
-    dev: &Device,
-    mem: &vk::PhysicalDeviceMemoryProperties,
-    size: usize,
-) -> Result<GpuBuffer> {
-    unsafe {
-        let size = size.max(16);
-        let buffer = dev.create_buffer(
-            &vk::BufferCreateInfo::default()
-                .size(size as u64)
-                .usage(
-                    vk::BufferUsageFlags::STORAGE_BUFFER
-                        | vk::BufferUsageFlags::TRANSFER_SRC
-                        | vk::BufferUsageFlags::TRANSFER_DST,
-                ),
-            None,
-        )?;
-        let req = dev.get_buffer_memory_requirements(buffer);
-        let index = find_memory(mem, req)?;
-        let alloc = vk::MemoryAllocateInfo::default()
-            .allocation_size(req.size)
-            .memory_type_index(index);
-        let memory = dev.allocate_memory(&alloc, None)?;
-        dev.bind_buffer_memory(buffer, memory, 0)?;
-        let mapped = dev.map_memory(memory, 0, size as u64, vk::MemoryMapFlags::empty())?.cast();
-        Ok(GpuBuffer {
-            buffer,
-            memory,
-            size: size as u64,
-            mapped,
-        })
-    }
 }
 
 fn conv_off(wo: &mut u32, po: &mut u32, cin: u32, cout: u32, deconv: bool) -> (u32, u32) {
@@ -525,6 +397,14 @@ fn build_ops(
 
 impl RifeNet {
     pub fn open(weights_path: &Path, max_w: usize, max_h: usize) -> Result<Self> {
+        Self::open_on_adapter(weights_path, max_w, max_h, 0)
+    }
+
+    pub fn open_on_adapter(weights_path: &Path, max_w: usize, max_h: usize, adapter: usize) -> Result<Self> {
+        Self::load(weights_path, max_w, max_h, adapter, false)
+    }
+
+    fn load(weights_path: &Path, max_w: usize, max_h: usize, adapter: usize, direct: bool) -> Result<Self> {
         ensure!(
             max_w.is_multiple_of(64) && max_h.is_multiple_of(64),
             "RifeNet max shape must be multiples of 64"
@@ -599,7 +479,7 @@ impl RifeNet {
         let blocks: [BlockWeights; 5] = blocks_vec.try_into().ok().unwrap();
         let specs = build_ops(e0, e1, e2, e3, &blocks, [16, 8, 4, 2, 1], f);
 
-        let (entry, instance, dev, queue, family, ph, mem) = create_device(0)?;
+        let (mut gpu, ph, family, _) = Compute::device(adapter, true, 0, false, direct)?;
         unsafe {
             let w = max_w;
             let h = max_h;
@@ -637,10 +517,20 @@ impl RifeNet {
                 nw as usize * 2,
                 np as usize * 4,
             ];
-            let mut bufs = Vec::with_capacity(NBUF);
-            for &size in &sizes {
-                bufs.push(create_buffer(&dev, &mem, size)?);
+            let mem = gpu.instance.get_physical_device_memory_properties(ph);
+            let info = gpu.instance.get_physical_device_properties(ph);
+            for (slot, bytes) in sizes.into_iter().enumerate() {
+                use vk::MemoryPropertyFlags as M;
+                ensure!(bytes <= info.limits.max_storage_buffer_range as usize, "RIFE buffer exceeds adapter limit");
+                let host = !(B_F0..B_W).contains(&slot) && !(direct && slot == B_OUT);
+                let prefer = if slot == B_OUT && host { M::HOST_CACHED } else { M::DEVICE_LOCAL };
+                gpu.allocate(&mem, bytes.max(16) as u64, host, prefer, false)?;
             }
+            if direct {
+                gpu.setup_bindings(family, &[[0, 1, 2, 3, 4, 5]], 1, 56)?;
+            }
+            let dev = &gpu.dev;
+            let bufs = &gpu.buffers;
             // Upload weights and params.
             unsafe {
                 ptr::copy_nonoverlapping(raw.as_ptr().add(data_off), bufs[B_W].mapped, nw as usize * 2);
@@ -701,9 +591,11 @@ impl RifeNet {
                     dev.update_descriptor_sets(&[write], &[]);
                 }
             }
+            let half = std::env::var("RIFE_VK_FP16_PARTIAL").as_deref() == Ok("1");
+            eprintln!("RIFE convolution: {} -> FP32", if half { "FP16 partial" } else { "FP32" });
             let codes = [
-                spv!("RVK_CONV1"),
-                spv!("RVK_CONV2"),
+                if half { spv!("RVK_CONV1_HALF") } else { spv!("RVK_CONV1") },
+                if half { spv!("RVK_CONV2_HALF") } else { spv!("RVK_CONV2") },
                 spv!("RVK_DECONV"),
                 spv!("RVK_PS"),
                 spv!("RVK_RESIZE"),
@@ -757,7 +649,7 @@ impl RifeNet {
                     kind: s.kind,
                 })
                 .collect();
-            let timestamp_period = instance.get_physical_device_properties(ph).limits.timestamp_period;
+            let timestamp_period = info.limits.timestamp_period;
             let queries = dev.create_query_pool(
                 &vk::QueryPoolCreateInfo::default()
                     .query_type(vk::QueryType::TIMESTAMP)
@@ -765,10 +657,7 @@ impl RifeNet {
                 None,
             )?;
             Ok(Self {
-                _entry: entry,
-                instance,
-                dev,
-                queue,
+                gpu,
                 command_pool,
                 cmd: cmds[0],
                 fence,
@@ -776,7 +665,6 @@ impl RifeNet {
                 layout,
                 pool,
                 pipelines,
-                bufs,
                 ops,
                 queries,
                 timestamp_period,
@@ -799,14 +687,11 @@ impl RifeNet {
         t: f32,
         profile: bool,
     ) -> Result<()> {
-        let dev = &self.dev;
+        let dev = &self.gpu.dev;
         let compute = vk::ShaderStageFlags::COMPUTE;
         dev.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
-        dev.begin_command_buffer(
-            cmd,
-            &vk::CommandBufferBeginInfo::default()
-                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
-        )?;
+        // The same shape may be submitted again after the fence signals.
+        dev.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default())?;
         let barrier = |src, dst, from, to| {
             let mb = vk::MemoryBarrier::default()
                 .src_access_mask(src)
@@ -899,7 +784,7 @@ impl RifeNet {
                     pc[2] = *cin as u32;
                     pc[3] = *w_off;
                     pc[4] = *p_off;
-                    (((ow * oh).div_ceil(32)) as u32, 1, 1)
+                    (((ow * oh).div_ceil(16)) as u32, 1, 1)
                 }
                 Kind::Resize { in_div } => {
                     let iw = w / in_div;
@@ -1008,13 +893,25 @@ impl RifeNet {
     /// Run RIFE on two HWC f16 RGB images of the same `w x h` shape (multiples
     /// of 64, at most the engine's max shape).  Inputs are raw f16 bit patterns.
     pub fn run_rgb_f16(
+        &mut self, w: usize, h: usize, a: &[u16], b: &[u16], t: f32,
+    ) -> Result<Vec<u16>> {
+        Ok(self.run_rgb_f16_mapped(w, h, a, b, t)?.to_vec())
+    }
+
+    pub(crate) fn run_rgb_f16_mapped(
         &mut self,
         w: usize,
         h: usize,
         a: &[u16],
         b: &[u16],
         t: f32,
-    ) -> Result<Vec<u16>> {
+    ) -> Result<&[u16]> {
+        ensure!(!self.gpu.export, "Direct RIFE output is device-local");
+        self.submit_pair(w, h, a, b, t)?;
+        Ok(unsafe { std::slice::from_raw_parts(self.gpu.buffers[B_OUT].mapped.cast(), w * h * 3) })
+    }
+
+    fn submit_pair(&mut self, w: usize, h: usize, a: &[u16], b: &[u16], t: f32) -> Result<()> {
         ensure!(
             w.is_multiple_of(64) && h.is_multiple_of(64) && w <= self.max_w && h <= self.max_h,
             "RIFE Vulkan run shape must be a supported multiple of 64: got {w}x{h}, max {}x{}",
@@ -1028,15 +925,15 @@ impl RifeNet {
         unsafe {
             ptr::copy_nonoverlapping(
                 a.as_ptr() as *const u8,
-                self.bufs[B_IMG0].mapped,
+                self.gpu.buffers[B_IMG0].mapped,
                 a.len() * 2,
             );
             ptr::copy_nonoverlapping(
                 b.as_ptr() as *const u8,
-                self.bufs[B_IMG1].mapped,
+                self.gpu.buffers[B_IMG1].mapped,
                 b.len() * 2,
             );
-            let dev = &self.dev;
+            let dev = &self.gpu.dev;
             let profile = std::env::var_os("RIFE_VK_PROFILE").is_some();
             let cmd = if profile {
                 self.record_cmd(self.cmd, w, h, t, true)?;
@@ -1055,7 +952,7 @@ impl RifeNet {
                 *self.cache.get(&key).unwrap()
             };
             let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&cmd));
-            dev.queue_submit(self.queue, &[submit], self.fence)?;
+            dev.queue_submit(self.gpu.queue, &[submit], self.fence)?;
             dev.wait_for_fences(&[self.fence], true, u64::MAX)?;
             dev.reset_fences(&[self.fence])?;
             if profile {
@@ -1084,18 +981,50 @@ impl RifeNet {
                     eprintln!("  {name:12} {ms:8.2} ms  x{n}");
                 }
             }
-            let len = w * h * 3;
-            let mut out = vec![0u16; len];
-            ptr::copy_nonoverlapping(self.bufs[B_OUT].mapped, out.as_mut_ptr() as *mut u8, len * 2);
-            Ok(out)
+            Ok(())
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn encode(path: &Path, opt: &crate::Args, src: &crate::video::Source) -> Result<u64> {
+        let (w,h) = (src.w,src.h);
+        let (pw,ph) = (w.next_multiple_of(64),h.next_multiple_of(64));
+        let mut net = Self::load(path,pw,ph,opt.adapter,true)?;
+        let mut direct = super::direct::Direct::new(&mut net.gpu,opt,src,1,1)?;
+        let mut decoder = crate::video::Decoder::start(opt,src,None,1)?;
+        let mut next = decoder.read_yuv_owned()?;
+        let (mut a,mut b) = (vec![0u16; pw*ph*3],vec![0u16; pw*ph*3]);
+        let limit = opt.frames.unwrap_or(u64::MAX);
+        let mut count = 0;
+        while let Some(frame) = next.take() {
+            if count >= limit { break; }
+            crate::rife_reuse::fill_rgb_f16(&frame,w,h,pw,ph,&mut a);
+            net.gpu.upload(B_IMG0,bytemuck::cast_slice(&a));
+            direct.rife_frame(&net.gpu, B_IMG0, [pw,ph])?;
+            count += 1;
+            if count == limit { break; }
+            next = decoder.read_yuv_owned()?;
+            if let Some(other) = &next
+                && !crate::scene_cut(&crate::video::scene_samples(&frame),
+                    &crate::video::scene_samples(other), opt.scene_threshold)
+            {
+                crate::rife_reuse::fill_rgb_f16(other,w,h,pw,ph,&mut b);
+                net.submit_pair(pw,ph,&a,&b,0.5)?;
+                direct.rife_frame(&net.gpu, B_OUT, [pw,ph])?;
+            } else {
+                direct.send(&net.gpu,0)?;
+            }
+            count += 1;
+        }
+        direct.finish()?;
+        Ok(count)
     }
 }
 
 impl Drop for RifeNet {
     fn drop(&mut self) {
         unsafe {
-            let d = &self.dev;
+            let d = &self.gpu.dev;
             let _ = d.device_wait_idle();
             d.destroy_fence(self.fence, None);
             d.destroy_command_pool(self.command_pool, None);
@@ -1106,13 +1035,6 @@ impl Drop for RifeNet {
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_descriptor_pool(self.pool, None);
             d.destroy_descriptor_set_layout(self.dsl, None);
-            for b in &self.bufs {
-                d.unmap_memory(b.memory);
-                d.destroy_buffer(b.buffer, None);
-                d.free_memory(b.memory, None);
-            }
-            d.destroy_device(None);
-            self.instance.destroy_instance(None);
         }
     }
 }

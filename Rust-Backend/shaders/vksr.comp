@@ -1,0 +1,292 @@
+#version 460
+#ifdef MATRIX
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#endif
+// VG01 has only data and dispatch parameters. All executable kernels live here.
+layout(std430,binding=0) buffer Arena { float data[]; };
+layout(std430,binding=1) readonly buffer Weights { float weights[]; };
+layout(std430,binding=3) readonly buffer FrameMeans { uint ctrl[]; };
+layout(std430,binding=4) readonly buffer Input { float src[]; };
+layout(std430,binding=5) writeonly buffer Result { float dst[]; };
+layout(push_constant) uniform Command { uint p[32]; };
+const uint NONE=0xffffffffu;
+float readAt(uint a) {
+    if(a>=0x80000000u) {
+        uint i=a-0x80000000u;
+        return i<weights.length()?weights[i]:0.;
+    }
+    return a<data.length()?data[a]:0.;
+}
+void storeAt(uint i,float v) { if(i<data.length()) data[i]=v; }
+uint groupID() { return gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x; }
+
+#if defined(POINT)
+layout(local_size_x=128) in;
+uint mirrorEdge(int i,uint size){
+    uint span=max(1u,size-1)*2;
+    uint x=uint(abs(i))%span;
+    return min(size-1,min(x,span-x));
+}
+float erfApprox(float x) {
+    float t=1./(1.+.3275911*abs(x));
+    float v=(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t;
+    return sign(x)*(1.-v*exp(-x*x));
+}
+void main(){
+    uint i=groupID()*128+gl_LocalInvocationID.x;
+    if(i>=p[2]) return;
+    uint op=p[0], d=p[1], a=p[3], b=p[4];
+    if(op==0){
+        if(i<src.length()) storeAt(d+i,src[i]);
+        return;
+    }
+    if(op==1){
+        if(i<dst.length()) dst[i]=readAt(a+i);
+        return;
+    }
+    if(op==17 || op==20){
+        uint rank=min(p[4],8u), j=i;
+        for(uint k=rank;k>0;k--) {
+            uint dim=p[4+k], q=j%dim;
+            j/=dim;
+            if(op==17) {
+                a+=q*p[12+k]; d+=q*p[20+k];
+            }else{
+                uint size=p[12+k];
+                q-=p[20+k];
+                if(q>=size) {storeAt(d+i,uintBitsToFloat(p[29]));return;}
+                // Input strides for zero padding.
+                uint stride=1;
+                for(uint r=k+1;r<=rank;r++) stride*=p[12+r];
+                a+=q*stride;
+            }
+        }
+        storeAt(op==17?d:d+i,readAt(a));
+        return;
+    }
+    if(op==18){
+        uint part=i/p[6];
+        uint index=uint(readAt(b+part%p[7]));
+        if(p[8]!=0 && ctrl.length()>6){
+            // Reflect at the true image edge, including the odd-size tail.
+            uint j=part%p[7];
+            index=mirrorEdge(int(j/164)-18,ctrl[6])*128+mirrorEdge(int(j%164)-18,ctrl[5]);
+        }
+        storeAt(d+i,readAt(a+(part/p[7]*p[5]+index)*p[6]+i%p[6]));
+        return;
+    }
+    if(op==19){
+        uint j=i/p[7];
+        uint xy=(j%p[6])/(p[6]/p[4])*p[5]+(i%p[7])/(p[7]/p[5]);
+        storeAt(d+i,readAt(a+j/p[6]*p[4]*p[5]+xy));
+        return;
+    }
+    if(op==28){
+        uint area=p[8]*p[9], c=i/area, j=i%area;
+        vec2 size=vec2(p[7],p[6]), uv;
+        if(b==NONE){
+            uv=(vec2(j%p[9],j/p[9])+.5)/vec2(p[9],p[8]);
+        }else{
+            uint index=b+2*((c/p[5])*area+j);
+            uv=(vec2(readAt(index),readAt(index+1))+1.)*.5;
+        }
+        vec2 pt=clamp(uv*size-.5,vec2(0.),size-1.), f=fract(pt);
+        uvec2 lo=uvec2(pt), hi=min(lo+1,uvec2(size)-1);
+        uint row0=a+(c*p[6]+lo.y)*p[7],row1=a+(c*p[6]+hi.y)*p[7];
+        storeAt(d+i,mix(mix(readAt(row0+lo.x),readAt(row0+hi.x),f.x),
+                        mix(readAt(row1+lo.x),readAt(row1+hi.x),f.x),f.y));
+        return;
+    }
+    if(op==22 || op==23 || op==27){
+        uint c=i/p[6], pos=i%p[6];
+        uint channel=p[18]==0?c:c%p[18];
+        float sum=op==23?-3.402823e38:p[5]==NONE?0.:readAt(p[5]+channel);
+        for(uint y=0;y<p[10];y++) for(uint x=0;x<p[11];x++) {
+            uint iy=pos/p[9]*p[14]+y*max(p[16],1u)-p[12];
+            uint ix=pos%p[9]*p[15]+x*max(p[17],1u)-p[13];
+            if(iy<p[7] && ix<p[8]){
+                float v=readAt(a+(c*p[7]+iy)*p[8]+ix);
+                if(op==22) sum+=v*readAt(b+(channel*p[10]+y)*p[11]+x);
+                else if(op==23) sum=max(sum,v);
+                else sum+=v;
+            }
+        }
+        storeAt(d+i,op==27?sum/float(p[10]*p[11]):sum);
+        return;
+    }
+    uint ja=0,jb=0;
+    if(p[5]==0) ja=jb=i;
+    else {
+        uint j=i;
+        for(uint k=min(p[5],8u);k>0;k--){
+            uint dim=p[5+k], q=j%dim;
+            j/=dim;
+            ja+=q*p[13+k]; jb+=q*p[21+k];
+        }
+    }
+    float x=readAt(a+ja), y=b==NONE?0.:readAt(b+jb);
+    float v=x;
+    switch(op) {
+        case 2: v=x+y;break;
+        case 3: v=x-y;break;
+        case 4: v=x*y;break;
+        case 5: v=x/y;break;
+        case 6: v=y==2.?x*x:pow(x,y);break;
+        case 7: v=max(0.,x);break;
+        case 8: v=x>=0.?x:x*uintBitsToFloat(p[30]);break;
+        case 9: v=x>=0.?x:x*y;break;
+        case 10:v=1./(1.+exp(-x));break;
+        case 11:v=tanh(x);break;
+        case 12:v=max(x,0.)+log(1.+exp(-abs(x)));break;
+        case 13:v=sqrt(x);break;
+        case 14:v=erfApprox(x);break;
+        case 15:v=clamp(x,uintBitsToFloat(p[30]),uintBitsToFloat(p[31]));break;
+        case 24:v=abs(x);break;
+        case 25:v=-x;break;
+        case 26:v=exp(x);break;
+    }
+    storeAt(d+i,v);
+}
+#elif defined(MATMUL) || defined(MATRIX)
+// Each workgroup computes a 32x32 tile. Convolution reads the equivalent
+// image patches directly, without materializing a separate im2col buffer.
+float rhs(uint b,uint k,uint j) {
+    if(k>=p[8] || j>=p[7]) return 0.;
+    if(p[0]==0) return readAt(b+k*p[7]+j);
+    if(p[0]==2) return readAt(b+j*p[8]+k);
+    uint iy=j/p[13]*p[18]+k/p[15]%p[14]-p[16];
+    uint ix=j%p[13]*p[19]+k%p[15]-p[17];
+    if(iy>=p[11] || ix>=p[12])return 0.;
+    return readAt(b+(k/(p[14]*p[15])*p[11]+iy)*p[12]+ix);
+}
+void writeResult(uint row,uint col,uint z,float value){
+    uint m=p[6],n=p[7];
+    if(row>=m || col>=n)return;
+    uint bias=p[0]==1?(p[9]==0?row:z*m+row):col;
+    storeAt(p[1]+(z*m+row)*n+col,value+(p[5]==NONE?0.:readAt(p[5]+bias)));
+}
+#ifdef MATRIX
+// Four 32-lane subgroups share the two input tiles. Only their operands
+// are rounded to half. Accumulation, bias, and the activation arena stay FP32.
+layout(local_size_x=128) in;
+shared float16_t leftTile[512],rightTile[512];
+shared float result[1024];
+void main(){
+    uint lane=gl_LocalInvocationIndex,z=gl_WorkGroupID.z;
+    uint r=gl_WorkGroupID.y*32,c=gl_WorkGroupID.x*32;
+    uint a=p[3]+z*p[9],b=p[4]+z*p[10],k=p[8];
+    uint y=(gl_SubgroupID/2)*16,x=(gl_SubgroupID%2)*16;
+    coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator> acc=
+        coopmat<float,gl_ScopeSubgroup,16,16,gl_MatrixUseAccumulator>(0.);
+    for(uint t=0;t<k;t+=16){
+        for(uint i=lane;i<512;i+=128){
+            uint row=r+i/16,j=t+i%16;
+            leftTile[i]=float16_t(row<p[6] && j<k?readAt(a+row*k+j):0.);
+            rightTile[i]=float16_t(rhs(b,t+i/32,c+i%32));
+        }
+        barrier();
+        coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseA> lhs;
+        coopmat<float16_t,gl_ScopeSubgroup,16,16,gl_MatrixUseB> rhsTile;
+        coopMatLoad(lhs,leftTile,y*16,16,gl_CooperativeMatrixLayoutRowMajor);
+        coopMatLoad(rhsTile,rightTile,x,32,gl_CooperativeMatrixLayoutRowMajor);
+        acc=coopMatMulAdd(lhs,rhsTile,acc);
+        barrier();
+    }
+    coopMatStore(acc,result,y*32+x,32,gl_CooperativeMatrixLayoutRowMajor);
+    barrier();
+    for(uint i=lane;i<1024;i+=128)writeResult(r+i/32,c+i%32,z,result[i]);
+}
+#else
+layout(local_size_x=16,local_size_y=16) in;
+shared float leftTile[32][16];
+shared float rightTile[16][32];
+void main(){
+    uint x=gl_LocalInvocationID.x, y=gl_LocalInvocationID.y, z=gl_WorkGroupID.z;
+    uint r=gl_WorkGroupID.y*32+y, c=gl_WorkGroupID.x*32+x;
+    uint m=p[6], k=p[8];
+    uint a=p[3]+z*p[9], b=p[4]+z*p[10];
+    vec4 sum=vec4(0.);
+    for(uint t=0;t<k;t+=16){
+        leftTile[y][x]=r<m && t+x<k?readAt(a+r*k+t+x):0.;
+        leftTile[y+16][x]=r+16<m && t+x<k?readAt(a+(r+16)*k+t+x):0.;
+        rightTile[y][x]=rhs(b,t+y,c);
+        rightTile[y][x+16]=rhs(b,t+y,c+16);
+        barrier();
+        for(uint j=0;j<16;j++) {
+            vec2 u=vec2(leftTile[y][j],leftTile[y+16][j]);
+            vec2 v=vec2(rightTile[j][x],rightTile[j][x+16]);
+            sum=fma(u.xxyy,v.xyxy,sum);
+        }
+        barrier();
+    }
+    for(uint i=0;i<4;i++){
+        uint row=r+(i/2)*16,col=c+(i%2)*16;
+        writeResult(row,col,z,sum[i]);
+    }
+}
+#endif
+#elif defined(REDUCE)
+layout(local_size_x=128) in;
+shared float part[128];
+float reduce(float v, bool maximum){
+    uint i=gl_LocalInvocationID.x;
+    part[i]=v;
+    barrier();
+    for(uint offset=64;offset>0;offset>>=1) {
+        if(i<offset) part[i]=maximum?max(part[i],part[i+offset]):part[i]+part[i+offset];
+        barrier();
+    }
+    float result=part[0];
+    barrier();
+    return result;
+}
+void main(){
+    uint g=groupID();
+    if(g>=p[2])return;
+    uint op=p[0], k=p[4], stride=p[5], lane=gl_LocalInvocationID.x;
+    uint start=g/stride*k*stride+g%stride;
+    if(op==0 && p[10]!=0 && ctrl.length()>=391){
+        if(p[10]<ctrl[0]){
+            uint offset=p[10]==1?0:p[10]==2?64:p[10]==3?192:320;
+            if(lane==0 && g+offset<384)storeAt(p[1]+g,uintBitsToFloat(ctrl[7+offset+g]));
+        }else{
+            uint side=uint(sqrt(float(k))+.5);
+            float subtotal=0.;
+            for(uint i=lane;i<ctrl[3]*ctrl[4];i+=128)
+                subtotal+=readAt(p[3]+start+(ctrl[2]+i/ctrl[3])*side+ctrl[1]+i%ctrl[3]);
+            float total=reduce(subtotal,false);
+            if(lane==0 && g<dst.length())dst[g]=total;
+        }
+        return;
+    }
+    bool maximum=op==1 || op==6;
+    float acc=maximum?-3.402823e38:0.;
+    for(uint i=lane;i<k;i+=128){
+        float x=readAt(p[3]+start+i*stride);
+        acc=maximum?max(acc,x):acc+(op==4?x*x:x);
+    }
+    float sum=reduce(acc,maximum);
+    if(op==0 || op>=4) {
+        if(lane==0)storeAt(p[1]+g,op==0?sum/k:op==4?sqrt(sum):sum);
+        return;
+    }
+    float mean=op==1?sum:sum/k;
+    acc=0.;
+    for(uint i=lane;i<k;i+=128) {
+        float x=readAt(p[3]+start+i*stride)-mean;
+        acc+=op==1?exp(x):x*x;
+    }
+    sum=reduce(acc,false);
+    float mul=op==1?1./sum:inversesqrt(sum/k+uintBitsToFloat(p[8]));
+    for(uint i=lane;i<k;i+=128) {
+        uint index=start+i*stride;
+        float x=readAt(p[3]+index)-mean;
+        uint channel=op==2?i:g%p[9];
+        float v=op==1?exp(x)*mul:x*mul*readAt(p[6]+channel)+(p[7]==NONE?0.:readAt(p[7]+channel));
+        storeAt(p[1]+index,v);
+    }
+}
+#endif

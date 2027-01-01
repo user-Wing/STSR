@@ -54,6 +54,7 @@ impl Encoder {
         luid: [u8; 8],
         handles: [OwnedHandle; 2],
         sizes: [u64; 2],
+        size: [u32; 2],
         source: &Source,
         opt: &Args,
     ) -> Result<Self> {
@@ -66,8 +67,8 @@ impl Encoder {
                 luid.as_ptr(),
                 slots.as_ptr(),
                 sizes.as_ptr(),
-                source.w as u32 * 2,
-                source.h as u32 * 2,
+                size[0],
+                size[1],
                 source.fps[0],
                 source.fps[1],
                 opt.nvenc_preset.into(),

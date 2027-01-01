@@ -5,7 +5,6 @@ use crate::{
     nvenc::Encoder,
     video::{Decoder, Output, Source},
 };
-use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
     os::windows::io::{FromRawHandle, OwnedHandle},
@@ -147,7 +146,7 @@ impl<'a> Pipe<'a> {
     }
 }
 
-fn eligible(opt: &Args, s: &Source) -> bool {
+pub(crate) fn eligible(opt: &Args, s: &Source) -> bool {
     opt.half()
         && !opt.plain
         && opt.tile.is_none()
@@ -186,12 +185,12 @@ pub fn try_run(opt: &Args, s: &Source, start: Instant) -> Result<bool> {
             | "realesr-animevideov3.pth"
             | "animejanai-v3-2x-hd-sharp1-compact-430k.pth"
             | "openproteus-compact-i2-2x-70k.pth"
-    ) {
+    ) || (opt.p010 && crate::ext(model) == "pth") {
         compact::key(model)?.with_extension("compact")
     } else {
         ensure!(
             !packed,
-            "Vulkan packed output needs MoeSR 50K or RealESR AnimeVideoV3"
+            "Vulkan packed output needs a supported Compact model"
         );
         return Ok(false);
     };
@@ -199,14 +198,7 @@ pub fn try_run(opt: &Args, s: &Source, start: Instant) -> Result<bool> {
         return Ok(false);
     }
     let data = std::fs::read(&path).with_context(|| path.display().to_string())?;
-    let hash = format!("{:x}", Sha256::digest(&data));
-    if !matches!(
-        hash.as_str(),
-        "ef14c396c590246e928578b70223248cd292e68cb6dac180f9fb9ca6b9b53fea"
-            | "2b9ab1ca55ad91f6b838ecff83860943bcd50253223317beedb177610bbf3ff6"
-            | "da7f0fd8bfd0c9741bf48ae17175da000e34ac5838ae01a160f434139c83c2cc"
-            | "3a59402862e6f8a1c32a9f8c2a63e4bf65b80b8b5a38252fac7969ad664246a7"
-    ) {
+    if !compact::verified(&data) {
         ensure!(!packed, "Unverified Vulkan packed weights");
         return Ok(false);
     }
@@ -347,7 +339,7 @@ pub fn try_run(opt: &Args, s: &Source, start: Instant) -> Result<bool> {
     } else {
         gpu.setup_io(family, &[[4, 5], [4, 5], [6, 7], [6, 7]], 2)?
     };
-    // NVIDIA 每个子组处理四行。780M 上，32 通道复用纵向邻域，64 通道一组处理整行的 64 个通道。
+    // NVIDIA 的 64 通道主体可复用六行邻域，末层仍用四行。
     let nvidia = info.vendor_id == 0x10de;
     let (head, tail) = if channels == 32 {
         (
@@ -371,6 +363,7 @@ pub fn try_run(opt: &Args, s: &Source, start: Instant) -> Result<bool> {
     let (body, last, rows) = match (channels, nvidia) {
         (32, true) => (shader!("STREAM_MATRIX32"), shader!("STREAM_LAST32"), 4),
         (32, false) => (shader!("STREAM_VERTICAL32"), shader!("LAST16"), 2),
+        (_, true) if s.h.is_multiple_of(6) => (shader!("STREAM_VERTICAL64"), shader!("STREAM_LAST64"), 6),
         (_, true) => (shader!("STREAM_MATRIX64"), shader!("STREAM_LAST64"), 4),
         (_, false) => (shader!("WIDE16"), shader!("WIDE16"), 1),
     };
@@ -385,7 +378,7 @@ pub fn try_run(opt: &Args, s: &Source, start: Instant) -> Result<bool> {
         timed.fps[0] = timed.fps[0]
             .checked_mul(factor as u32)
             .context("Frame rate overflow")?;
-        Some(gpu.vulkan_encoder(ph, &timed, opt)?)
+        Some(gpu.vulkan_encoder(ph, &timed, opt, [5, 7], [s.w as u32 * 2, s.h as u32 * 2])?)
     } else {
         None
     };
@@ -481,7 +474,7 @@ pub fn try_run(opt: &Args, s: &Source, start: Instant) -> Result<bool> {
                     pipe.send(slot, data)?;
                 } else if let Some(output) = &mut y4m {
                     output.send_yuv(data)?;
-                } else {
+                } else if !opt.discard {
                     stdout.write_all(bytemuck::cast_slice(data))?;
                 }
             }
@@ -611,7 +604,32 @@ pub fn try_run(opt: &Args, s: &Source, start: Instant) -> Result<bool> {
     Ok(true)
 }
 impl Compute {
-    fn vulkan_encoder(&self, ph: vk::PhysicalDevice, s: &Source, opt: &Args) -> Result<Encoder> {
+    pub(super) fn external_barrier(&self, cmd: vk::CommandBuffer, dest: &Buffer, family: u32, release: bool) {
+        use vk::{AccessFlags as A, PipelineStageFlags as S};
+        let d = &self.dev;
+        unsafe {
+            let mut b = vk::BufferMemoryBarrier::default()
+                .buffer(dest.buffer)
+                .size(vk::WHOLE_SIZE);
+            let (src, dst) = if release {
+                b = b
+                    .src_access_mask(A::SHADER_WRITE)
+                    .src_queue_family_index(family)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL);
+                (S::COMPUTE_SHADER, S::BOTTOM_OF_PIPE)
+            } else {
+                b = b
+                    .dst_access_mask(A::SHADER_WRITE)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+                    .dst_queue_family_index(family);
+                (S::TOP_OF_PIPE, S::COMPUTE_SHADER)
+            };
+            d.cmd_pipeline_barrier(cmd, src, dst, vk::DependencyFlags::empty(), &[], &[b], &[]);
+        }
+    }
+
+    pub(super) fn vulkan_encoder(&self, ph: vk::PhysicalDevice, s: &Source, opt: &Args,
+        slots: [usize; 2], size: [u32; 2]) -> Result<Encoder> {
         let root = std::env::current_exe()?.parent().unwrap().to_owned();
         let path = if root.join("tools/linalg").is_dir() {
             root.join("tools/linalg")
@@ -637,7 +655,7 @@ impl Compute {
                 )?;
                 Ok(OwnedHandle::from_raw_handle(h as _))
             };
-            let sizes = [5, 7].map(|i| {
+            let sizes = slots.map(|i| {
                 self.dev
                     .get_buffer_memory_requirements(self.buffers[i].buffer)
                     .size
@@ -645,8 +663,9 @@ impl Compute {
             Encoder::open_vulkan(
                 &path,
                 id.device_luid,
-                [handle(5)?, handle(7)?],
+                [handle(slots[0])?, handle(slots[1])?],
                 sizes,
+                size,
                 s,
                 opt,
             )
@@ -683,25 +702,7 @@ impl Compute {
                     &[],
                 );
             };
-            let transfer = |release: bool| {
-                let mut b = vk::BufferMemoryBarrier::default()
-                    .buffer(dest.buffer)
-                    .size(vk::WHOLE_SIZE);
-                let (src, dst) = if release {
-                    b = b
-                        .src_access_mask(A::SHADER_WRITE)
-                        .src_queue_family_index(family)
-                        .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL);
-                    (S::COMPUTE_SHADER, S::BOTTOM_OF_PIPE)
-                } else {
-                    b = b
-                        .dst_access_mask(A::SHADER_WRITE)
-                        .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
-                        .dst_queue_family_index(family);
-                    (S::TOP_OF_PIPE, S::COMPUTE_SHADER)
-                };
-                d.cmd_pipeline_barrier(cmd, src, dst, vk::DependencyFlags::empty(), &[], &[b], &[]);
-            };
+            let transfer = |release| self.external_barrier(cmd, dest, family, release);
             // 两个列表复用同一对特征图。首帧之前的填零和前帧尾部读取均须完成。
             barrier(
                 S::TRANSFER | S::COMPUTE_SHADER,
@@ -737,7 +738,7 @@ impl Compute {
                 } else if rows == 1 {
                     (1, width / 16, height, 1)
                 } else if layer == last {
-                    (2, width / 16, height / rows, if ch == 32 { 1 } else { 3 })
+                    (2, width / 16, height / rows.min(4), if ch == 32 { 1 } else { 3 })
                 } else {
                     (1, width / 16, height / rows, ch / 32)
                 };
