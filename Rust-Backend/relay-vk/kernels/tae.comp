@@ -1,0 +1,91 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+// Every tensor is time-major NHWC. Canvas input uses RGB48, DINO receives [0,1].
+float cubic(float d){
+ float u=abs(d);
+ return u<=1.?(1.25*u-2.25)*u*u+1.:((-.75*u+3.75)*u-6.)*u+3.;
+}
+void main(){
+ int i=globalId();
+ if(i>=a[0])return;
+ int op=a[1],w=a[2],h=a[3],n=w*h,c=a[4],f=a[5];
+ int p=i/3,ch=i%3;
+ if(op==0||op==12){
+    // DINO reads only the first frame of each latent group. For FC keep
+    // FP32 through the second interpolation and the residual sums.
+    bool wide=op==12&&a[9]!=0;
+    if(wide&&i>=a[0]/2)return;
+    // Interpolate before the right/bottom reflection. Time padding is supplied by the input queue.
+    int scale=a[6],x=p%w+a[7],y=p/w%h+a[8];
+    int frame=p/n*(op==12?4:1);
+    x=min(x,2*c*scale-2-x);
+    y=min(y,2*f*scale-2-y);
+    vec2 pos=(vec2(x,y)+.5)/float(scale)-.5;
+    ivec2 b=ivec2(floor(pos));
+    vec2 u=fract(pos);
+    float sum=0.;
+    for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++){
+        ivec2 q=clamp(b+ivec2(dx,dy),ivec2(0),ivec2(c-1,f-1));
+        int k=((frame*f+q.y)*c+q.x)*3+ch;
+        sum+=float(uint(Code(ptr[0]).v[k]))*(dx==0?1.-u.x:u.x)*(dy==0?1.-u.y:u.y);
+    }
+    if(wide)Float(ptr[7]).v[i]=sum/65535.;
+    else D[i]=float16_t(sum/65535.);
+ }else if(op==1){
+    // Group consecutive frames for TPool.
+    int j=i/c;
+    D[i]=X[((j/(n*f)*f+j%f)*n+(j/f)%n)*c+i%c];
+ }else if(op==2){
+    // The first layers look back only. Stage 2 also sees the next frame.
+    int j=i/c,t=j/(n*f)+a[7]+(j%f==0?0:(j%f==1?-1:1));
+    D[i]=t<0||t>=a[6]?float16_t(0.):X[(t*n+(j/f)%n)*c+i%c];
+ }else if(op==3){
+    // Channel order of the LR decoder's conditioning is C, T, Y, X.
+    int fs=c,ft=f,area=fs*fs;
+    int group=i/(3*ft*area),x=group%(w/fs)*fs+i%fs,y=group/(w/fs)%(h/fs)*fs+(i/fs)%fs;
+    int t=group/(n/area)*ft+i/area%ft;
+    D[i]=X[((t*h+y)*w+x)*3+i/(ft*area)%3];
+ }else if(op==4){
+    int j=i/c,x=j%(w*2),y=j/(w*2);
+    D[i]=X[((y/2*w+x/2)*c+i%c)*4+(y%2)*2+x%2];
+ }else if(op==5){
+    int j=i/c,t=j/n;
+    D[i]=X[((t/f*n+j%n)*f+t%f)*c+i%c];
+ }else if(op==6){
+    vec2 pos=(vec2(p%448,p/448)+.5)*vec2(w,h)/448.-.5;
+    ivec2 b=ivec2(floor(pos));
+    float sum=0.;
+    for(int dy=-1;dy<=2;dy++)for(int dx=-1;dx<=2;dx++){
+        ivec2 q=clamp(b+ivec2(dx,dy),ivec2(0),ivec2(w-1,h-1));
+        int k=(q.y*w+q.x)*3+ch;
+        float value=c!=0?Float(ptr[0]).v[k]:float(X[k]);
+        sum+=value*cubic(float(b.x+dx)-pos.x)*cubic(float(b.y+dy)-pos.y);
+    }
+    D[i]=float16_t((sum-vec3(.485,.456,.406)[ch])/vec3(.229,.224,.225)[ch]);
+ }else if(op==7){
+    if(c!=0&&i>=a[0]/2)return;
+    float v=float(Y[i])+(i>=768?float(X[i-768]):0.);
+    if(c!=0)Float(ptr[7]).v[i]=v;
+    else D[i]=halfsafe(v);
+ }else if(op==13){
+    if(i<a[0]/2)Float(ptr[7]).v[i]=Float(ptr[0]).v[i]+float(Y[i])*float(Z[i%768]);
+ }else if(op==14){
+    D[i]=halfsafe(Float(ptr[0]).v[768+i]);
+ }else if(op==8){
+    float v=0.;
+    for(int j=0;j<c;j++)v+=float(Half(ptr[j]).v[i]);
+    D[i]=float16_t(v/float(c));
+ }else if(op==9){
+    float theta=pow(10000.,-float(i%128)/128.);
+    D[i]=float16_t(i<128?cos(theta):sin(theta));
+ }else if(op==10){
+    int j=i/128,y=j/(w/2)*2+i/2%2,x=j%(w/2)*2+i%2;
+    int k=(y*w+x)*16+i/4%16;
+    D[i]=i%128<64?X[k]:float16_t(Float(ptr[1]).v[k]);
+ }else if(op==11){
+    int j=i/16;
+    int k=((j/w/2*(w/2)+j%w/2)*4+(j/w)%2*2+j%2)*16+i%16;
+    D[i]=halfsafe(Float(ptr[0]).v[i]-float(Y[k]));
+ }
+}

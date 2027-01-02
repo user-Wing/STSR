@@ -1,0 +1,50 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Pack {uvec4 v[];};
+float ramp(int x,int n){
+ return x>=n?1.:.5-.5*cos(3.14159265*float(x+1)/float(n+1));
+}
+void main(){
+ int i=globalId();
+ if(i>=a[0])return;
+ int op=a[1],w=a[2],h=a[3],tw=a[4],th=a[5],ox=a[6],oy=a[7],c=a[8];
+ if(op==5||op==6)c/=8;
+ int p=i/c,ch=i%c,t=p/(tw*th),x=p%tw,y=p/tw%th;
+ int index=(t*h+oy+y)*w+ox+x;
+ if(op==5){
+    Pack(ptr[7]).v[i]=Pack(ptr[0]).v[index*c+ch];
+ }else if(op==6){
+    int src=((t*a[10]+y+a[12])*a[9]+x+a[11])*c+ch;
+    Pack(ptr[7]).v[index*c+ch]=Pack(ptr[0]).v[src];
+ }else if(op==0){
+    D[i]=X[index*c+ch];
+ }else if(op==1){
+    int src=((t*a[10]+y+a[12])*a[9]+x+a[11])*c+ch;
+    D[index*c+ch]=X[src];
+ }else if(op==2){
+    float wx=min(ramp(x,a[9]),ramp(tw-1-x,a[10]));
+    float wy=min(ramp(y,a[11]),ramp(th-1-y,a[12]));
+    if(c==3)index=(t*th+(oy+y)%th)*w+ox+x;
+    int base=index*(c+1);
+    float v=float(X[i]);
+    if(c==3)v=clamp(v,0.,1.);
+    Float(ptr[7]).v[base+ch]+=v*wx*wy;
+    if(ch==0)Float(ptr[7]).v[base+c]+=wx*wy;
+ }else if(op==3){
+    int base=p*(c+1);
+    D[i]=halfsafe(Float(ptr[0]).v[base+ch]/Float(ptr[0]).v[base+c]);
+ }else if(op==4){
+    // Export and clear the finished rows of the rolling FP32 accumulation buffer.
+    int row=oy+i/w%a[9],xx=i%w,frame=i/(w*a[9]);
+    int base=((frame*ox+row%ox)*w+xx)*4;
+    if(row<th&&xx<tw){
+        float total=Float(ptr[0]).v[base+3];
+        for(int j=0;j<3;j++){
+            float v=Float(ptr[0]).v[base+(j+1)%3]/total;
+            Code(ptr[7]).v[((frame*3+j)*th+row)*tw+xx]=uint16_t(uint(round(clamp(v,0.,1.)*4095.)));
+        }
+    }
+    for(int j=0;j<4;j++)Float(ptr[0]).v[base+j]=0.;
+ }
+}

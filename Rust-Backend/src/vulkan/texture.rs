@@ -2,6 +2,7 @@
 //! Each patch uses one halo pixel per layer plus one for a bicubic tail.
 use super::*;
 use anyhow::{Result, ensure};
+mod groups;
 mod stellium;
 
 use super::span::Span;
@@ -47,18 +48,21 @@ pub struct TextureEngine {
     pub height: usize,
     span: Option<(Span, bool)>,
     last: u32,
+    tail: vk::Pipeline,
     native: u32,
     halo: i64,
     rows: u32,
     channels: u32,
     clip: bool,
     native420: bool,
+    group_capacity: usize,
     matrix: bool,
     tile_size: Option<(usize, usize)>,
     cmds: [vk::CommandBuffer; 2],
     fences: [vk::Fence; 2],
     sets: Vec<vk::DescriptorSet>,
     pending: [bool; 2],
+    full_frame: [Option<(vk::CommandBuffer, u64)>; 2],
     pub submitted_rects: u64,
     pub submitted_pixels: u64,
     pub matrix_pixels: u64,
@@ -74,11 +78,11 @@ impl TextureEngine {
         adapter: usize,
         native420: bool,
     ) -> Result<Self> {
-        Self::open(model, width, height, adapter, native420, false)
+        Self::open(model, width, height, adapter, native420, false, false)
     }
 
-    fn open(model: TextureModel<'_>, width: usize, height: usize, adapter: usize,
-            native420: bool, export: bool) -> Result<Self> {
+    pub(crate) fn open(model: TextureModel<'_>, width: usize, height: usize, adapter: usize,
+            native420: bool, export: bool, fit: bool) -> Result<Self> {
         let anime = matches!(model, TextureModel::Anime4K(_));
         let stellium = matches!(model, TextureModel::Stellium(_));
         let last = if let TextureModel::Compact(w) = &model { w.layers as u32 - 1 } else { 0 };
@@ -138,7 +142,20 @@ impl TextureEngine {
                 let rows = tile_size.map_or(height, |(_, h)| h + 2 * halo);
                 (width / down + 2) * (rows / down + 2) * 6 * channels * 2
             } else { (fw + 2) * (fh + 2) * channels * 2 };
-            let input = width * height * if native420 { 3 } else { 6 };
+            // One packed (x, y) per group, after the native 10-bit input.
+            let capacity = width * height / groups::PIXELS;
+            let group_capacity = if (fit || std::env::var_os("STSR_COMPACT_GROUPS").is_some())
+                && native420 && nvidia && matrix && !export
+                && channels == 64 && matches!(model, TextureModel::Compact(_))
+                && width.is_multiple_of(16) && height.is_multiple_of(12)
+                && width <= u16::MAX as usize && height <= u16::MAX as usize
+                && capacity <= info.limits.max_compute_work_group_count[0] as usize
+            {
+                capacity
+            } else {
+                0
+            };
+            let input = width * height * if native420 { 3 } else { 6 } + 4 * group_capacity;
             let output = width * height * if matches!(model, TextureModel::Span(_, true)) { 24 } else { 12 };
             for size in [
                 (if anime { width * height * 128 } else { feature }) as u64,
@@ -186,12 +203,11 @@ impl TextureEngine {
                     gpu.upload(3, &data[weight_size..]);
                 }
             }
-            let sets = gpu.setup_io_push(
-                family,
-                &[[4, 5], [4, 5], [6, 7], [6, 7]],
-                2,
-                80,
-            )?;
+            let mut io = vec![[4, 5], [4, 5], [6, 7], [6, 7]];
+            if export {
+                io.extend([[7, 5], [5, 7]]);
+            }
+            let sets = gpu.setup_io_push(family, &io, 2, 80)?;
             let rows = if let Some((s, _)) = &span {
                 gpu.pipeline(shader!("SPAN_INPUT"), false)?;
                 gpu.pipeline(if s.channels == 48 { shader!("SPAN_48") } else { shader!("SPAN_64") }, true)?;
@@ -252,6 +268,7 @@ impl TextureEngine {
                 gpu.pipeline(shader!("TEX_TAIL64"), false)?;
                 if vertical { 6 } else if nvidia { 4 } else { 1 }
             };
+            let tail = *gpu.pipelines.last().unwrap();
             let commands = [gpu.cmd, gpu.more[0]];
             let mk = || {
                 gpu.dev.create_fence(
@@ -274,11 +291,13 @@ impl TextureEngine {
                 height,
                 span,
                 last,
+                tail,
                 native: native as u32,
                 rows,
                 channels: channels as u32,
                 clip,
                 native420,
+                group_capacity,
                 matrix,
                 tile_size,
                 halo: halo as i64,
@@ -286,6 +305,7 @@ impl TextureEngine {
                 fences,
                 sets,
                 pending: [false; 2],
+                full_frame: [None; 2],
                 submitted_rects: 0,
                 submitted_pixels: 0,
                 matrix_pixels: 0,
@@ -297,7 +317,6 @@ impl TextureEngine {
 
     #[cfg(windows)]
     pub(crate) fn encode(path: &std::path::Path, opt: &crate::Args, src: &crate::video::Source) -> Result<u64> {
-        let (w,h) = (src.w,src.h);
         ensure!(opt.half() && opt.scale.unwrap_or(2) == 2, "Native textures need mixed precision 2x");
         let data = std::fs::read(path)?;
         let native = crate::ext(path) != "span";
@@ -307,8 +326,32 @@ impl TextureEngine {
         } else {
             TextureModel::Span(Span::parse(&data)?, false)
         };
-        let mut net = Self::open(kernel, w, h, opt.adapter, native, true)?;
+        Self::encode_kernel(kernel, native, opt, src)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn encode_compact(weights: &Weights, opt: &crate::Args, src: &crate::video::Source) -> Result<u64> {
+        Self::encode_kernel(TextureModel::Compact(weights), src.left_420p10, opt, src)
+    }
+
+    #[cfg(windows)]
+    fn encode_kernel(kernel: TextureModel<'_>, native: bool, opt: &crate::Args, src: &crate::video::Source) -> Result<u64> {
+        let (w, h) = (src.w, src.h);
+        let mut net = Self::open(kernel, w, h, opt.adapter, native, true, false)?;
         let mut encoder = net.gpu.vulkan_encoder(net.gpu.ph, src, opt, [5,7], [w as u32*2,h as u32*2])?;
+        if let Some(threshold) = opt.stsr_tiles {
+            let block = opt.stsr_block as usize;
+            ensure!((16..=128).contains(&block) && block.is_multiple_of(16), "Invalid STSR block");
+            let mem = unsafe { net.gpu.instance.get_physical_device_memory_properties(net.gpu.ph) };
+            let bytes = (w.div_ceil(block) * h.div_ceil(block) * 16) as u64;
+            net.gpu.host_buffer(&mem, bytes)?;
+            for &set in &net.sets[4..6] {
+                net.gpu.bind_slice(set, 0, 8, 0, bytes);
+            }
+            net.gpu.pipeline(shader!("RESIDENT"), false)?;
+            net.gpu.pipeline(shader!("WARP"), false)?;
+            return crate::stsr::resident::run(opt, src, native, threshold, &mut net, &mut encoder);
+        }
         let mut decoder = if native {
             crate::video::Decoder::start_420(opt,src)?
         } else {
@@ -329,6 +372,41 @@ impl TextureEngine {
         Ok(count)
     }
 
+    // Both external surfaces are idle here: send() synchronizes the CUDA copy.
+    #[cfg(windows)]
+    pub(crate) fn reconstruct(&mut self, slot: usize, motion: &[[i32; 4]], block: u32,
+                              warp: Option<[f32; 11]>) -> Result<()> {
+        let (w,h) = (self.width as u32,self.height as u32);
+        let dims = [w,h,block,w.div_ceil(block)];
+        let params = if let Some(ref affine) = warp {
+            bytemuck::cast_slice(affine)
+        } else {
+            self.gpu.upload(8,bytemuck::cast_slice(motion));
+            bytemuck::cast_slice(&dims)
+        };
+        let gpu = &self.gpu;
+        let cmd = self.cmds[slot];
+        let d = &gpu.dev;
+        unsafe {
+            d.reset_command_buffer(cmd,vk::CommandBufferResetFlags::empty())?;
+            d.begin_command_buffer(cmd,&vk::CommandBufferBeginInfo::default())?;
+            for i in [5,7] { gpu.external_barrier(cmd,&gpu.buffers[i],gpu.family,false); }
+            let pipeline = gpu.pipelines.len() - 2 + usize::from(warp.is_some());
+            d.cmd_bind_pipeline(cmd,vk::PipelineBindPoint::COMPUTE,gpu.pipelines[pipeline]);
+            d.cmd_bind_descriptor_sets(cmd,vk::PipelineBindPoint::COMPUTE,gpu.layout,0,
+                &[self.sets[4+slot]],&[]);
+            d.cmd_push_constants(cmd,gpu.layout,vk::ShaderStageFlags::COMPUTE,0,params);
+            d.cmd_dispatch(cmd,w.div_ceil(8),h.div_ceil(8),1);
+            for i in [5,7] { gpu.external_barrier(cmd,&gpu.buffers[i],gpu.family,true); }
+            d.end_command_buffer(cmd)?;
+            let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&cmd));
+            d.reset_fences(&[self.fences[slot]])?;
+            d.queue_submit(gpu.queue,&[submit],self.fences[slot])?;
+            self.pending[slot] = true;
+        }
+        self.wait(slot)
+    }
+
     pub fn is_pending(&self, slot: usize) -> bool {
         self.pending[slot]
     }
@@ -337,10 +415,21 @@ impl TextureEngine {
     pub fn upload(&mut self, slot: usize, yuv: &[u16], rects: &[Rect]) -> Result<()> {
         ensure!(!self.pending[slot], "Texture slot still in flight");
         ensure!(
-            std::mem::size_of_val(yuv) as u64 == self.gpu.buffers[4 + slot * 2].size,
+            (std::mem::size_of_val(yuv) + self.group_capacity * 4) as u64
+                == self.gpu.buffers[4 + slot * 2].size,
             "Texture input shape mismatch"
         );
         let slot = 4 + slot * 2;
+        if self.group_capacity > 0 {
+            // Group alignment can read outside the halo of an individual patch.
+            // The size check above reserves the remaining bytes for its index.
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(self.gpu.buffers[slot].mapped.cast::<u16>(), yuv.len())
+            };
+            dst.copy_from_slice(yuv);
+            self.uploaded_bytes += std::mem::size_of_val(yuv) as u64;
+            return Ok(());
+        }
         let area: u64 = rects.iter().map(|r| r.w as u64 * r.h as u64).sum();
         if !self.native420 || (!self.matrix && self.tile_size.is_some()) || area >= (self.width * self.height / 2) as u64 {
             self.gpu.upload(slot, bytemuck::cast_slice(yuv));
@@ -488,15 +577,49 @@ impl TextureEngine {
     }
 
     fn submit_batch(&mut self, slot: usize, rects: &[Rect], last: u32) -> Result<()> {
-        let max_patches = rects
+        let mut max_patches = rects
             .iter()
             .map(|&r| self.patch(r))
             .collect::<Result<Vec<_>>>()?;
+        // For dense Compact jobs only the mapped input changes. Keep the recorded
+        // dispatches per slot, separate from commands reset by the next patch.
+        let full = self.matrix && self.channels == 64 && self.span.is_none() && !self.gpu.export
+            && last == self.last && rects.len() == 1
+            && rects[0].w as usize == self.width && rects[0].h as usize == self.height;
+        if full && let Some((cmd, work)) = self.full_frame[slot] {
+            self.matrix_pixels += work;
+            self.submitted_pixels += (self.width * self.height) as u64;
+            return self.enqueue(slot, cmd, 1, 1);
+        }
+        let nrects = rects.len();
+        let frame = [Rect { x: 0, y: 0, w: self.width as u32, h: self.height as u32 }];
+        let mut counts = Vec::new();
+        let rects = if self.group_capacity > 0 && nrects > 1 && last == self.last {
+            let origins = unsafe {
+                let input = self.width * self.height * 3;
+                let start = self.gpu.buffers[4 + slot * 2].mapped.add(input);
+                std::slice::from_raw_parts_mut(start.cast::<u32>(), self.group_capacity)
+            };
+            counts = groups::pack(self.width, self.height, rects,
+                (last + u32::from(self.native == 4)) as usize, origins);
+            self.uploaded_bytes += 4 * u64::from(*counts.last().unwrap());
+            max_patches.clear();
+            max_patches.push(self.patch(frame[0])?);
+            &frame[..]
+        } else {
+            rects
+        };
+        let before = self.matrix_pixels;
         use vk::{AccessFlags as A, PipelineStageFlags as S};
         unsafe {
             let d = &self.gpu.dev;
-            let cmd = self.cmds[slot];
-            d.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())?;
+            let cmd = if full {
+                d.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default()
+                    .command_pool(self.gpu.commands).command_buffer_count(1))?[0]
+            } else {
+                d.reset_command_buffer(self.cmds[slot], vk::CommandBufferResetFlags::empty())?;
+                self.cmds[slot]
+            };
             d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default())?;
             let barrier = |from: S, to: S, src: A, dst: A| {
                 let mb = vk::MemoryBarrier::default()
@@ -525,9 +648,10 @@ impl TextureEngine {
             let clear = self.gpu.pipelines[0];
             let head = self.gpu.pipelines[1];
             let body = self.gpu.pipelines[2];
-            let tail = *self.gpu.pipelines.last().unwrap();
+            let tail = self.tail;
             for (r, p) in rects.iter().zip(max_patches) {
-                self.submitted_pixels += p.pw as u64 * p.ph as u64;
+                self.submitted_pixels += counts.last().map_or(p.pw as u64 * p.ph as u64,
+                    |&n| n as u64 * groups::PIXELS as u64);
                 if let Some((s, planar)) = &self.span {
                     let dispatch = |index: usize, info: &[u32; 20], dx: u32, dy: u32| {
                         d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.gpu.pipelines[index]);
@@ -620,7 +744,16 @@ impl TextureEngine {
                     } else {
                         (body, p.pw / 16, p.ph / self.rows, self.channels / 32)
                     };
-                    if (1..=last).contains(&layer) && self.rows > 1 {
+                    if !counts.is_empty() {
+                        let remaining = (last + u32::from(self.native == 4)).saturating_sub(layer);
+                        dx = counts[remaining as usize];
+                        dy = if layer == 0 { 12 } else if layer >= last { 3 } else { 2 };
+                        info[6] = 0; // Read workgroup origins after the input frame.
+                        if (1..=last).contains(&layer) {
+                            info[5] = 1;
+                            self.matrix_pixels += dx as u64 * groups::PIXELS as u64;
+                        }
+                    } else if (1..=last).contains(&layer) && self.rows > 1 {
                         let remaining = last - layer + u32::from(self.native == 4);
                         let rows = if layer == last { self.rows.min(4) } else { self.rows };
                         let (x, gx) = active_axis(p.valid_off_x, r.w, p.pw, remaining, 16);
@@ -663,12 +796,22 @@ impl TextureEngine {
                 barrier(S::COMPUTE_SHADER, S::HOST, A::SHADER_WRITE, A::HOST_READ);
             }
             d.end_command_buffer(cmd)?;
+            if full {
+                self.full_frame[slot] = Some((cmd, self.matrix_pixels - before));
+            }
+            self.enqueue(slot, cmd, nrects, rects.len())
+        }
+    }
+
+    fn enqueue(&mut self, slot: usize, cmd: vk::CommandBuffer, count: usize, patches: usize) -> Result<()> {
+        unsafe {
+            let d = &self.gpu.dev;
             let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&cmd));
             d.reset_fences(&[self.fences[slot]])?;
             d.queue_submit(self.gpu.queue, &[submit], self.fences[slot])?;
             self.pending[slot] = true;
-            self.submitted_rects += rects.len() as u64;
-            self.submitted_patches += rects.len() as u64;
+            self.submitted_rects += count as u64;
+            self.submitted_patches += patches as u64;
         }
         Ok(())
     }

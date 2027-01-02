@@ -217,6 +217,10 @@ void main(){
 #ifdef STREAM
     // Sparse matrices use the two unused scale fields for a subregion.
     if (nativeScale==0u) base+=scale;
+    else if (nativeScale==1u && scale==0u) {
+        uint i=width*height*3u/2u+gl_WorkGroupID.x*2u;
+        base=(uint(src[i+1])+gl_WorkGroupID.y*ROWS)*stride+uint(src[i]);
+    }
 #endif
     uint outCh=gl_WorkGroupID.z*(GROUPS*16);
     D acc[ROWS][GROUPS];

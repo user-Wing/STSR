@@ -1,0 +1,19 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Pack {uvec4 v[];};
+void main(){
+ int i=globalId();
+ if(i>=a[0])return;
+ int op=a[1],c=a[2],p=i/c,j=i%c;
+ if(op==0){
+    // BiConv3d takes left, centre and right as neighbouring channel groups.
+    int t=p%3,src=p/3*c+j;
+    uint64_t b=(t==0&&a[3]==0)?uint64_t(0):ptr[t];
+    Pack(ptr[7]).v[i]=b!=0?Pack(b).v[src]:uvec4(0);
+ }else{
+    // Nearest-exact 2x spatial expansion, selecting a temporal half if needed.
+    int w=a[3],src=p/(4*w)*w+(p%(2*w))/2;
+    Pack(ptr[7]).v[i]=Pack(ptr[0]).v[(src*a[4]+a[5])*c+j];
+ }
+}

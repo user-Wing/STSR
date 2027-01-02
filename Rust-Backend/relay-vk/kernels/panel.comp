@@ -1,0 +1,11 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Vec {uvec4 v[];};
+void main(){
+ int i=globalId();
+ if(i>=a[0])return;
+ int stride=a[1]/8;
+ int dst=(i/stride/16)*16*stride+((i/2)%(stride/2))*32+(i/stride%16)*2+i%2;
+ Vec(ptr[7]).v[dst]=Vec(ptr[0]).v[i];
+}

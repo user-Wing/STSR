@@ -1,0 +1,25 @@
+#version 460
+#include "common.glsl"
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+layout(local_size_x=256) in;
+layout(buffer_reference,std430,buffer_reference_align=4) buffer Codes{uint v[];};
+// Host cache only. Each subgroup owns 64 consecutive channels of one head.
+void main(){
+ int lane=int(gl_SubgroupInvocationID);
+ int p=globalId()*2;
+ if(p>=a[0])return;
+ int start=p/64*17;
+ if(a[1]==0){
+    vec2 v=vec2(X[p],X[p+1]);
+    float s=max(subgroupMax(max(abs(v.x),abs(v.y))),1.e-12);
+    vec2 u=subgroupShuffleXor(v,1);
+    if(lane==0)Float(ptr[7]).v[start]=s;
+    if((lane%2)==0)Codes(ptr[7]).v[start+1+lane/2]=packSnorm4x8(vec4(v,u)/s);
+ }else{
+    float s=Float(ptr[0]).v[start];
+    vec4 v=unpackSnorm4x8(Codes(ptr[0]).v[start+1+lane/2])*s;
+    D[p]=float16_t(v[2*(lane%2)]);
+    D[p+1]=float16_t(v[2*(lane%2)+1]);
+ }
+}

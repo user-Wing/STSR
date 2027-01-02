@@ -1,0 +1,4 @@
+#version 460
+#define DIM 128
+#define DENSE
+#include "registers.glsl"

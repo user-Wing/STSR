@@ -443,46 +443,12 @@ impl Patch {
     // Charge the cheapest tiles to a frame-wide error budget. The local
     // ceiling still forces refreshes on isolated motion or disocclusions.
     pub fn select(anchors: &mut [Self], changes: Vec<(Vec<f32>, f32)>, limit: f32) -> Vec<bool> {
-        // Empty sample sets are spatial bypasses, including at a cut.
-        let mut refresh: Vec<_> = changes
-            .iter()
-            .map(|(samples, _)| !samples.is_empty())
-            .collect();
-        let mut order: Vec<_> = (0..changes.len()).filter(|&i| refresh[i]).collect();
-        let Some(&first) = order.first() else {
-            return refresh;
-        };
-        let per_tile = limit * changes[first].0.len() as f32;
-        let mut remaining = per_tile * order.len() as f32;
-        order.sort_unstable_by(|&a, &b| changes[a].1.total_cmp(&changes[b].1).then(a.cmp(&b)));
-        // Reserve at most one extra prediction for the most fragile
-        // contour. Motion and disocclusion checks are not capped.
-        let mut strongest = 0.015 * limit.max(0.).sqrt();
-        let mut priority = None;
-        for i in order {
-            let cost = changes[i].1;
-            if cost > remaining || cost > per_tile * 8. {
-                break;
-            }
-            if cost > 0. {
-                let (force, risk) = anchors[i].local_motion(&changes[i].0, limit);
-                if force {
-                    continue;
-                }
-                // A skipped edge can remain just below threshold indefinitely.
-                // Boost only measurable changes, capped after 48 skipped frames.
-                let risk = risk * (1. + f32::from(anchors[i].age.min(48)) / 32.);
-                if risk > strongest {
-                    priority = Some(i);
-                    strongest = risk;
-                }
-            }
-            refresh[i] = false;
-            remaining -= cost;
-        }
-        if let Some(i) = priority {
-            refresh[i] = true;
-        }
+        let costs: Vec<_> = changes.iter().map(|(s, cost)| (s.len(), *cost)).collect();
+        let refresh = select_refresh(&costs, limit, |i| {
+            let (force, risk) = anchors[i].local_motion(&changes[i].0, limit);
+            // Boost only measurable changes, capped after 48 skipped frames.
+            (force, risk * (1. + f32::from(anchors[i].age.min(48)) / 32.))
+        });
         for (i, (samples, _)) in changes.into_iter().enumerate() {
             if refresh[i] {
                 anchors[i].samples = samples;

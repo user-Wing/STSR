@@ -1,0 +1,23 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Pack {uvec4 v[];};
+void main(){
+ int i=globalId();
+ if(i>=a[0])return;
+ int width=a[1],height=a[2],c=a[3],k=a[4],s=a[5],depth=a[6];
+ bool wide=(c%8)==0;
+ if(wide){
+    if(i>=a[0]/8)return;
+    c/=8;depth/=8;
+ }
+ int p=i/depth+a[7],j=i%depth,tap=j/c;
+ int outw=width/s,outh=height/s;
+ int x=(p%outw)*s+tap%k-a[8], y=((p/outw)%outh)*s+tap/k-a[8];
+ bool valid=x>=0&&y>=0&&x<width&&y<height&&tap<k*k;
+ int src=(((p/(outw*outh))*height+y)*width+x)*c+j%c;
+ if(wide){
+    int dst=a[9]==0?i:(i/depth/16*16)*depth+(j/2)*32+(i/depth%16)*2+j%2;
+    Pack(ptr[7]).v[dst]=valid?Pack(ptr[0]).v[src]:uvec4(0);
+ }else D[i]=valid?X[src]:float16_t(0.);
+}

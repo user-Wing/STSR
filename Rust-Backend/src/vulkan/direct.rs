@@ -172,6 +172,12 @@ impl Direct {
         Ok(())
     }
 
+    // Encoder::send completes its device copy before returning. A repeat
+    // can submit the same exported P010 surface with a new timestamp.
+    fn repeat(&mut self) -> Result<()> {
+        self.encoder.send((self.slot ^ 1) as i32)
+    }
+
     pub fn finish(&mut self) -> Result<()> {
         self.encoder.send(-1)
     }
@@ -252,8 +258,35 @@ pub(crate) fn spatial(
     let [(pw, xs), (ph, ys)] = &grid;
     let (w, h) = (src.w, src.h);
     let mut count = 0;
+    let tiles = xs.len() * ys.len();
+    let mut dirty = vec![true; tiles];
+    let mut anchors = vec![Vec::new(); tiles];
+    let mut patch = if opt.stsr_tiles.is_some() { vec![0; 3 * pw * ph] } else { Vec::new() };
+    let mut refreshed = 0u64;
     while count < opt.frames.unwrap_or(u64::MAX) {
-        let Some(rgb) = decoder.read()? else { break };
+        let Some(yuv) = decoder.read_yuv()? else { break };
+        if let Some(db) = opt.stsr_tiles {
+            for (i, (&(y, _, _), &(x, _, _))) in ys.iter().flat_map(|y| xs.iter().map(move |x| (y, x))).enumerate() {
+                crate::stsr::tiles::extract(yuv, &mut patch, [w, h], [*pw, *ph], [x, y]);
+                dirty[i] = !crate::stsr::tiles::reuse(&patch, &anchors[i], *pw, *ph, db);
+                if dirty[i] {
+                    anchors[i].clone_from(&patch);
+                }
+            }
+            if !dirty.contains(&true) {
+                direct.repeat()?;
+                count += 1;
+                continue;
+            }
+            // CUGAN global statistics affect even otherwise unchanged tiles.
+            if policy == FramePolicy::Cugan {
+                dirty.fill(true);
+                for (i, (&(y, _, _), &(x, _, _))) in ys.iter().flat_map(|y| xs.iter().map(move |x| (y, x))).enumerate() {
+                    crate::stsr::tiles::extract(yuv, &mut anchors[i], [w, h], [*pw, *ph], [x, y]);
+                }
+            }
+        }
+        let rgb = crate::video::to_rgb(yuv);
         let extract =
             |x, y| crate::graphs::extract_tile(&rgb, [w, h], [*pw, *ph], [x, y], policy, false);
         let mut means = if policy == FramePolicy::Cugan {
@@ -261,8 +294,10 @@ pub(crate) fn spatial(
         } else {
             None
         };
-        for &(y, top, bottom) in ys {
-            for &(x, left, right) in xs {
+        for (iy, &(y, top, bottom)) in ys.iter().enumerate() {
+            for (ix, &(x, left, right)) in xs.iter().enumerate() {
+                if !dirty[iy * xs.len() + ix] { continue; }
+                refreshed += 1;
                 if let Some(stats) = &mut means {
                     stats.set_extent(gpu, w - x, h - y);
                 }
@@ -278,6 +313,9 @@ pub(crate) fn spatial(
         }
         direct.send(gpu, 0)?;
         count += 1;
+    }
+    if opt.stsr_tiles.is_some() {
+        eprintln!("Direct STSR refreshed={refreshed}/{} tiles", count * tiles as u64);
     }
     direct.finish()?;
     Ok(count)

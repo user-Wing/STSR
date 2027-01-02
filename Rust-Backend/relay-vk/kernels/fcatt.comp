@@ -1,0 +1,24 @@
+#version 460
+#include "common.glsl"
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// One subgroup per query. K and V share their 1x1 projection with Q.
+layout(local_size_x=32) in;
+void main(){
+ int p=int(gl_WorkGroupID.x),lane=int(gl_SubgroupInvocationID);
+ float q[12],sum[12],high=-3.4e38,mass=0.;
+ for(int j=0;j<12;j++){
+    q[j]=float(X[p*1152+j*32+lane]);
+    sum[j]=0.;
+ }
+ for(int t=0;t<a[0];t++){
+    int b=t*1152+384+lane;
+    float dotp=0.;
+    for(int j=0;j<12;j++)dotp+=q[j]*float(X[b+j*32]);
+    float v=subgroupAdd(dotp)*inversesqrt(384.);
+    float hi=max(v,high),a0=exp(high-hi),a1=exp(v-hi);
+    for(int j=0;j<12;j++)sum[j]=sum[j]*a0+a1*float(X[b+384+j*32]);
+    mass=mass*a0+a1;
+    high=hi;
+ }
+ for(int j=0;j<12;j++)D[p*384+j*32+lane]=halfsafe(sum[j]/mass);
+}

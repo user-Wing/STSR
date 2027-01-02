@@ -1,0 +1,29 @@
+#version 450
+// One invocation per input pixel: two packed Y pairs and one UV pair.
+layout(local_size_x=8, local_size_y=8) in;
+layout(std430,binding=0) readonly buffer Motion { ivec4 moves[]; };
+layout(std430,binding=4) readonly buffer Reference { uint src[]; };
+layout(std430,binding=5) writeonly buffer Output { uint dst[]; };
+layout(push_constant) uniform Params { uint width, height, blockSize, cols; } p;
+
+uint adjust(uint packed, ivec4 m) {
+    if (m.z == 0 && m.w == 256) return packed;
+    ivec2 y = ivec2((packed >> 6) & 1023u, packed >> 22);
+    y = clamp(y + m.z + (m.w - 256) * (y - 64) / 256, 0, 1023);
+    return (uint(y.x) << 6) | (uint(y.y) << 22);
+}
+
+void main() {
+    uvec2 xy = gl_GlobalInvocationID.xy;
+    if (xy.x >= p.width || xy.y >= p.height) return;
+    uvec2 cell = xy / p.blockSize;
+    ivec4 m = moves[cell.y * p.cols + cell.x];
+    if (m.w == 0) return; // patch already computed by SR
+    uvec2 ref = uvec2(ivec2(xy) + m.xy);
+    uint a = 2u * ref.y * p.width + ref.x;
+    uint b = 2u * xy.y * p.width + xy.x;
+    dst[b] = adjust(src[a], m);
+    dst[b + p.width] = adjust(src[a + p.width], m);
+    uint uv = 2u * p.width * p.height;
+    dst[uv + xy.y * p.width + xy.x] = src[uv + ref.y * p.width + ref.x];
+}

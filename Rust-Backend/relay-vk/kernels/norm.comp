@@ -1,0 +1,36 @@
+#version 460
+#include "common.glsl"
+#extension GL_KHR_shader_subgroup_arithmetic : require
+layout(local_size_x=128) in;
+shared float sums[4];
+float total(float v){
+ float f=subgroupAdd(v);
+ if(gl_SubgroupInvocationID==0)sums[gl_SubgroupID]=f;
+ barrier();
+ float s=sums[0]+sums[1]+sums[2]+sums[3];
+ barrier();return s;
+}
+float src(int i){return a[2]==3?Float(ptr[0]).v[i]:float(X[i]);}
+void main(){
+ int i=int(gl_WorkGroupID.x+gl_WorkGroupID.y*gl_NumWorkGroups.x);
+ int n=a[0],mode=a[2],lane=int(gl_LocalInvocationIndex);
+ if(i>=a[1])return;
+ int p=i*n;
+ float mu=0.;
+ if(mode!=0){
+    float s=0.;
+    for(int j=lane;j<n;j+=128)s+=src(p+j);
+    mu=total(s)/float(n);
+ }
+ float v=0.;
+ for(int j=lane;j<n;j+=128){
+    float z=src(p+j)-mu;v+=z*z;
+ }
+ float inv=inversesqrt(total(v)/float(n)+intBitsToFloat(a[3]));
+ for(int j=lane;j<n;j+=128){
+    float z=(src(p+j)-mu)*inv;
+    if(ptr[1]!=0)z*=float(Y[j])+(mode==2?1.:0.);
+    if(ptr[2]!=0)z+=float(Z[j]);
+    D[p+j]=halfsafe(activate(z,a[4]));
+ }
+}

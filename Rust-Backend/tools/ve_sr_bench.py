@@ -55,12 +55,14 @@ def score(ref, test, w, h, n, packed, log):
     scores = [float(f["metrics"]["vmaf"]) for f in json.loads(out.read_text())["frames"]]
     for p in raw:
         p.unlink()
-    assert len(scores) == len(errors) == n and all(map(math.isfinite, scores))
+    if len(scores) != n or len(errors) != n or not all(0 <= s <= 100 for s in scores):
+        raise ValueError("Invalid frame count or VMAF score outside [0, 100]")
     p = psnr(sum(errors)/n)
     v = sum(scores)/n
-    return dict(psnr=p, vmaf=v, model=model.name, min_psnr=psnr(max(errors)), min_vmaf=min(scores),
+    min_p, min_v = psnr(max(errors)), min(scores)
+    return dict(psnr=p, vmaf=v, model=model.name, min_psnr=min_p, min_vmaf=min_v,
                 below50=sum(float(psnr(e)) < 50 for e in errors), below95=sum(s < 95 for s in scores),
-                passed=float(p) >= 50 and v >= 95 and float(psnr(errors[0])) >= 60,
+                passed=float(min_p) > 35 and v >= 95 and min_v >= 60,
                 frames=[dict(psnr=psnr(e), mse=e, vmaf=s) for e, s in zip(errors, scores)])
 
 

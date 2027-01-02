@@ -142,7 +142,7 @@ impl Tiled {
             );
             if net.output == net.input * 4 { 2 } else { 4 }
         };
-        let enabled = opt.stsr && !opt.stsr_no_reuse;
+        let enabled = opt.stsr && !opt.stsr_no_reuse && !opt.direct();
         let single_seed = !pair && net.seed.is_some() && net.frames == 1;
         ensure!(
             !opt.seed_no_host_cache || net.seed.is_some(),
@@ -280,17 +280,33 @@ impl Tiled {
                 count += 1;
             }
         } else {
+            let mut anchor: Vec<Vec<u16>> = Vec::new();
+            let mut reused = 0;
             while count < limit {
                 let mut window = Vec::with_capacity(frames);
                 for _ in 0..frames {
-                    let Some(frame) = decoder.read()? else { break };
+                    let Some(frame) = decoder.read_yuv_owned()? else { break };
                     window.push(frame);
                 }
                 if window.is_empty() {
                     break;
                 }
+                // All overlapping tiles contribute to one accumulated GPU window.
+                // Reuse it only when every input position matches the same anchor.
+                if opt.stsr && window.len() == anchor.len() && window.iter().zip(&anchor)
+                    .all(|(a, b)| crate::stsr::tiles::reuse(a, b, w, h, opt.stsr_threshold))
+                {
+                    for i in 0..window.len() {
+                        if count == limit { break; }
+                        direct.send(&self.net.gpu, i)?;
+                        count += 1;
+                        reused += 1;
+                    }
+                    continue;
+                }
+                let rgb: Vec<_> = window.iter().map(|v| crate::video::to_rgb(v)).collect();
                 let input: Vec<_> = (0..frames)
-                    .map(|i| window[i.min(window.len() - 1)].as_slice())
+                    .map(|i| rgb[i.min(rgb.len() - 1)].as_slice())
                     .collect();
                 for y in &self.ys {
                     for x in &self.xs {
@@ -313,7 +329,9 @@ impl Tiled {
                     direct.send(&self.net.gpu, i)?;
                     count += 1;
                 }
+                if opt.stsr { anchor = window; }
             }
+            if opt.stsr { eprintln!("Direct STSR reused={reused}/{count} temporal frames"); }
         }
         direct.finish()?;
         Ok(count)

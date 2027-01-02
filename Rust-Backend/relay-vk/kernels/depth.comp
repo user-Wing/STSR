@@ -1,0 +1,28 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+// Temporal concatenation and 7x7 depthwise convolution in a single pass.
+// Each lane carries a sliding four-pixel window of one channel.
+void main(){
+ int i=globalId();
+ if(i>=a[0])return;
+ int c=a[1],w=a[2],h=a[3],f=a[4];
+ int k=i%(f*c),row=i/(f*c),blocks=(w+3)/4;
+ int x=(row%blocks)*4,y=row/blocks%h,slot=k/c;
+ int q=row/blocks*w+x;
+ int t=q/(w*h)+a[6]+(slot==0?0:(slot==1?-1:1));
+ vec4 sum=vec4(0.);
+ if(t>=0&&t<a[5]){
+   for(int dy=-3;dy<=3;dy++){
+     if(y+dy<0||y+dy>=h)continue;
+     int start=((t*h+y+dy)*w+x)*c+k%c;
+     vec4 s=vec4(0.);
+     if(x>0)s.yzw=vec3(X[start-3*c],X[start-2*c],X[start-c]);
+     [[unroll]]for(int dx=0;dx<7;dx++){
+        s=vec4(s.yzw,x+dx<w?float(X[start+dx*c]):0.);
+        sum+=s*float(Y[k*49+(dy+3)*7+dx]);
+     }
+   }
+ }
+ [[unroll]]for(int j=0;j<4;j++)if(x+j<w)D[(q+j)*c*f+k]=halfsafe(sum[j]);
+}

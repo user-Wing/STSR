@@ -106,10 +106,16 @@ layout(local_size_x=16, local_size_y=VECTORS) in;
 shared vec3 patchRgb[54];
 void main() {
     uint t = gl_LocalInvocationIndex, r = gl_WorkGroupID.y;
-    uint col = gl_WorkGroupID.x * 16 + t / VECTORS, stride = pc.width + 2;
+    uint gx = gl_WorkGroupID.x;
+    if (pc.scale == 0u) {
+        uint i = pc.inPlane * 3u / 2u + gx * 2u;
+        gx = uint(src[i]) / 16u;
+        r += uint(src[i + 1]);
+    }
+    uint col = gx * 16 + t / VECTORS, stride = pc.width + 2;
     uint c = (t % VECTORS) * 4;
     if (t < 54)
-        patchRgb[t] = rgb(ivec2(int(gl_WorkGroupID.x * 16 + t % 18) - 1,
+        patchRgb[t] = rgb(ivec2(int(gx * 16 + t % 18) - 1,
                                int(r + t / 18) - 1));
     barrier();
     if (col >= pc.width) return;
@@ -162,6 +168,12 @@ uint pair(vec2 a, float mul) {
 }
 void main() {
     uvec2 pos = gl_GlobalInvocationID.xy;
+    uvec2 groupID = gl_WorkGroupID.xy;
+    if (pc.scale == 0u) {
+        uint i = pc.inPlane * 3u / 2u + groupID.x * 2u;
+        groupID = uvec2(uint(src[i]) / 16u, groupID.y + uint(src[i + 1]) / 4u);
+        pos = groupID * uvec2(16, 4) + gl_LocalInvocationID.xy;
+    }
     vec3 value[4];
     if (pc.nativeScale == 2) {
         // Native-2 models already produce the requested 2x grid. Read each
@@ -188,7 +200,7 @@ void main() {
     // partial workgroups at the right and bottom valid-region edges.
     ivec2 origin = ivec2(pc.validOffX, pc.validOffY) * int(pc.nativeScale);
     for (uint i = gl_LocalInvocationIndex; i < 66 * 18; i += 64) {
-        ivec2 q = ivec2(gl_WorkGroupID.xy * uvec2(64, 16)) +
+        ivec2 q = ivec2(groupID * uvec2(64, 16)) +
                   ivec2(int(i % 66), int(i / 66)) - ivec2(1) + origin;
         uvec2 clamped = uvec2(clamp(q, ivec2(0),
                          ivec2(pc.width, pc.height) * int(pc.nativeScale) - 1));

@@ -46,7 +46,15 @@ pub(super) fn validate(opt: &Args, root: &Path) -> Result<()> {
         "Use --hdr-peak for managed HDR output"
     );
     if let Some(p) = &opt.model {
-        check(root, p, true, true)?;
+        if ext(p) == "rvh" {
+            for file in rvh::weights(p)? {
+                let resolved = file.canonicalize().with_context(|| file.display().to_string())?;
+                ensure!(resolved.is_file() && resolved.starts_with(root.join("Weights").canonicalize()?),
+                    "Expected managed RVH weights");
+            }
+        } else {
+            check(root, p, true, true)?;
+        }
     }
     for p in [&opt.rife, &opt.stsr_region, &opt.stsr_base]
         .into_iter()

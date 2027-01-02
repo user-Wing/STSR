@@ -148,7 +148,7 @@ impl Model {
             Self::Compact(ref w) => TextureModel::Compact(w),
             Self::Span(s) => TextureModel::Span(s, !opt.p010),
         };
-        match TextureEngine::new(kernel, src.w, src.h, opt.adapter, native420) {
+        match TextureEngine::open(kernel, src.w, src.h, opt.adapter, native420, false, opt.stsr_fit.is_some()) {
             Ok(engine) => Ok(Box::new(engine)),
             Err(e) if !native420 && opt.p010 && opt.model.as_ref().is_some_and(|p| {
                 matches!(crate::ext(p).as_str(), "onnx" | "vksr")
@@ -401,6 +401,8 @@ mod tests {
             engine.submit(1, &[all])?;
             engine.wait(1)?;
             let mut expected = engine.output(1).to_vec();
+            let neutral = expected.clone();
+            let full_work = (engine.submitted_pixels(), engine.matrix_pixels());
             engine.upload(0, &input, &[all])?;
             engine.submit(0, &[all])?;
             engine.upload(1, &input, &rects)?;
@@ -421,6 +423,18 @@ mod tests {
                 "Sparse P010 mismatch: {}",
                 path.display()
             );
+            // Both slots must read the latest upload, including after a sparse job.
+            let before = (engine.submitted_pixels(), engine.matrix_pixels());
+            engine.upload(1, &input, &[all])?;
+            engine.submit(1, &[all])?;
+            engine.wait(1)?;
+            ensure!(engine.output(1) == engine.output(0), "Stale full frame after patches");
+            engine.upload(0, &vec![32768; input.len()], &[all])?;
+            engine.submit(0, &[all])?;
+            engine.wait(0)?;
+            ensure!(engine.output(0) == neutral, "Stale full frame after input change");
+            assert_eq!(engine.submitted_pixels() - before.0, 2 * full_work.0);
+            assert_eq!(engine.matrix_pixels() - before.1, 2 * full_work.1);
             tested += 1;
         }
         ensure!(tested > 0, "No SR packs found");

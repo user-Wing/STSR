@@ -1,0 +1,14 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Pack {uvec4 v[];};
+void main(){
+ int i=globalId();
+ if(i>=a[5])return;
+ int dim=a[1]/8,groups=a[2];
+ int p=i/dim,head=p%groups,t=p/groups+a[3];
+ int dst=(head*a[4]+t)*dim+i%dim;
+ if(a[6]==1)dst=(head*a[4]+(t/16)*16)*dim+(i%dim/2)*32+t%16*2+i%2;
+ Pack(ptr[7]).v[dst]=i<a[0]?Pack(ptr[0]).v[i]:uvec4(0);
+ Pack(ptr[7]).v[dst+a[4]*groups*dim]=i<a[0]?Pack(ptr[1]).v[i]:uvec4(0);
+}

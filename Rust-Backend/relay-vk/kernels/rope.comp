@@ -1,0 +1,23 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+void main(){
+ int i=globalId()*2;
+ if(i>=a[0])return;
+ int dim=a[1],j=i%dim,p=i/a[2],w=a[3],h=a[4];
+ if(ptr[1]!=0){
+    int group=int(Indices(ptr[1]).v[p/16]),cols=(w+15)/16;
+    p=group/cols*w+group%cols*16+p%16;
+ }
+ int t=p/(w*h)+a[5];
+ int sp=dim==64?24:42,tm=dim-sp*2;
+ if(a[6]!=0&&j>=tm){
+    D[i]=X[i];D[i+1]=X[i+1];return;
+ }
+ int pos=j<tm?t:(j<tm+sp?(p/w)%h:p%w);
+ int k=j<tm?j:(j-tm)%sp;
+ float r=float(pos)*pow(10000.,-float(k)/float(j<tm?tm:sp));
+ float c=cos(r),s=sin(r);
+ float u=float(X[i]),v=float(X[i+1]);
+ D[i]=halfsafe(c*u-s*v);D[i+1]=halfsafe(s*u+c*v);
+}

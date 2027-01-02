@@ -1,6 +1,57 @@
 //! Model-independent matching in input space. MAD uses expanded code
 //! values for legacy RIFE thresholds. MSE thresholds are normalized by peak.
 
+// SeedVR2, RelayVSR and VOVR share a frame-wide budget. Cost is summed
+// squared error for equally sized tiles, or a mean with a count of one.
+// A count of zero is a bypass, infinity forces a fresh model prediction.
+pub(crate) fn select_refresh(
+    costs: &[(usize, f32)],
+    limit: f32,
+    motion: impl Fn(usize) -> (bool, f32),
+) -> Vec<bool> {
+    let mut refresh: Vec<_> = costs.iter().map(|&(n, _)| n != 0).collect();
+    let mut order: Vec<_> = (0..costs.len()).filter(|&i| refresh[i]).collect();
+    let Some(&first) = order.first() else {
+        return refresh;
+    };
+    let per_tile = limit * costs[first].0 as f32;
+    let mut remaining = per_tile * order.len() as f32;
+    order.sort_unstable_by(|&a, &b| costs[a].1.total_cmp(&costs[b].1).then(a.cmp(&b)));
+    // Reserve at most one extra prediction for the most fragile
+    // contour. Motion and disocclusion checks are not capped.
+    let mut strongest = 0.015 * limit.max(0.).sqrt();
+    let mut priority = None;
+    for i in order {
+        let cost = costs[i].1;
+        if cost > remaining || cost > per_tile * 8. {
+            break;
+        }
+        if cost > 0. {
+            let (force, risk) = motion(i);
+            if force {
+                continue;
+            }
+            if risk > strongest {
+                priority = Some(i);
+                strongest = risk;
+            }
+        }
+        refresh[i] = false;
+        remaining -= cost;
+    }
+    if let Some(i) = priority {
+        refresh[i] = true;
+    }
+    refresh
+}
+
+#[test]
+fn refresh_budget_keeps_bypasses_motion_and_the_highest_risk_distinct() {
+    let costs = [(0, 0.), (1, f32::INFINITY), (1, 0.), (1, 0.5), (1, 0.5), (1, 2.), (1, 7.)];
+    let mask = select_refresh(&costs, 1., |i| (i == 3, if i == 4 { 1. } else { 0. }));
+    assert_eq!(mask, [false, true, false, true, true, false, true]);
+}
+
 pub(crate) fn mse_limit(db: f32) -> f32 {
     10f32.powf(-db / 10.)
 }
@@ -59,6 +110,27 @@ pub(crate) fn luma_block_error(
     }
     let n = width * (y1 - y0);
     Some((sum as f64 / n.max(1) as f64, residual))
+}
+
+/// Compare every plane and every edge block against the last computed tile.
+pub(crate) fn tile_matches(cur: &[u16], last: &[u16], w: usize, h: usize, threshold: f32) -> bool {
+    if last.is_empty() || last.len() != cur.len() {
+        return false;
+    }
+    let limit = f64::from(mse_limit(threshold)) * 65472f64.powi(2);
+    for (a, b) in cur.chunks_exact(w * h).zip(last.chunks_exact(w * h)) {
+        for y in (0..h).step_by(32) {
+            for x in (0..w).step_by(32) {
+                let (mse, _) =
+                    luma_block_error(a, b, w, x, y, (x + 32).min(w), (y + 32).min(h), 0, 0).unwrap();
+                // Peak is the 10-bit code 1023 expanded to 16-bit storage.
+                if refresh(mse, 1, limit) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 pub(crate) fn psnr_from_mse(mse: f64) -> f32 {

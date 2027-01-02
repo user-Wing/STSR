@@ -1,0 +1,16 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Pack {uvec4 v[];};
+void main(){
+ int i=globalId();
+ if(i>=a[0])return;
+ int c=a[1]/8,w=a[2];
+ int token=i/c;
+ int p=int(Indices(ptr[1]).v[token/16]);
+ int cols=(w+15)/16;
+ int x=p%cols*16+token%16;
+ int pos=((p/cols)*w+x)*c+i%c;
+ if(a[3]==0)Pack(ptr[7]).v[i]=x<w?Pack(ptr[0]).v[pos]:uvec4(0);
+ else if(x<w)Pack(ptr[7]).v[pos]=Pack(ptr[0]).v[i];
+}

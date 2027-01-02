@@ -1,0 +1,70 @@
+#version 460
+#include "common.glsl"
+layout(local_size_x=256) in;
+float weight(float x){
+ float t=abs(x);
+ return t<=1.?(1.25*t-2.25)*t*t+1.:((-.75*t+3.75)*t-6.)*t+3.;
+}
+float resize(int x,int y,int c,int scale,bool cubic){
+ vec2 pos=(vec2(x,y)+.5)/float(scale)-.5;
+ ivec2 base=ivec2(floor(pos));
+ float res=0.;
+ for(int sy=cubic?-1:0;sy<=(cubic?2:1);sy++){
+    float dy=float(base.y+sy)-pos.y;
+    float wy=cubic?weight(dy):1.-abs(dy);
+    for(int sx=cubic?-1:0;sx<=(cubic?2:1);sx++){
+        float dx=float(base.x+sx)-pos.x;
+        float wx=cubic?weight(dx):1.-abs(dx);
+        ivec2 p=clamp(base+ivec2(sx,sy),ivec2(0),ivec2(a[2]-1,a[3]-1));
+        res+=float(X[(p.y*a[2]+p.x)*3+c])*wx*wy;
+    }
+ }
+ return res;
+}
+void main(){
+ int i=globalId(),op=a[1],w=a[2],h=a[3];
+ if(i>=a[0])return;
+ int p=i/3,x=p%w,y=p/w,c=i%3;
+ if(op==0){
+    int k=(min(a[5]-1,y)*a[4]+min(a[4]-1,x))*3+c;
+    D[i]=float16_t(float(uint(Code(ptr[0]).v[k]))/32767.5-1.);
+ }else if(op==1){
+    int j=i/768;
+    D[i]=float16_t(resize(j%(w/4)*16+i%16,j/(w/4)*16+(i/16)%16,(i/256)%3,4,false));
+ }else if(op==2){
+    int j=i/192;
+    int k=((j/(w/2)*2+(i/2)%2)*w+j%(w/2)*2+i%2)*48+(i/4)%48;
+    D[i]=float16_t(Float(ptr[0]).v[k]);
+ }else if(op==3){
+    int j=i/48;
+    int k=((j/w/2*(w/2)+j%w/2)*4+(j/w)%2*2+j%2)*48+i%48;
+    D[i]=halfsafe(Float(ptr[0]).v[i]-float(Y[k]));
+ }else if(op==4){
+    // Write one pixel-shuffle prediction. The output stays on the
+    // device between frames, so clean groups need no render pass.
+    int token=i/768,ch=i/256%3;
+    int tx=token%(w/4),ty=token/(w/4);
+    if(ptr[2]!=0){
+        int group=int(Indices(ptr[2]).v[token/16]);
+        int cols=(w+63)/64;
+        tx=group%cols*16+token%16;
+        ty=group/cols;
+    }
+    int px=tx*16+i%16,py=ty*16+i/16%16;
+    if(px>=a[4]*4||py>=a[5]*4)return;
+    int dst=(((ch+2)%3*a[5]*4+py)*a[4]*4+px);
+    float z=resize(px,py,ch,4,true)+float(Y[i]);
+    Code(ptr[7]).v[dst]=uint16_t(uint(round(clamp(.5*z+.5,0.,1.)*4095.)));
+ }else if(op==5){
+    float theta=1000.*pow(10000.,-float(i%128)/128.);
+    D[i]=float16_t(i<128?cos(theta):sin(theta));
+ }else if(op==6){
+    // Independent Gaussian samples. A reference can override these with exact noise.
+    uint n=uint(i)+uint(a[4])*uint(a[0])+uint(a[5])+1u;
+    n=(n^(n>>16))*0x7feb352du;n=(n^(n>>15))*0x846ca68bu;n^=n>>16;
+    float u=(float(n&65535u)+.5)/65536.;
+    Float(ptr[7]).v[i]=sqrt(-2.*log(u))*cos(6.2831853*float(n>>16)/65536.);
+ }else if(op==7){
+    D[i]=float16_t(Float(ptr[0]).v[i]);
+ }
+}

@@ -1,0 +1,42 @@
+#version 460
+#include "common.glsl"
+#include "matrix.glsl"
+// Final RGB convolution in TAE. Keep a 16x4 output patch and its one
+// pixel halo in shared memory instead of writing 9 copies through im2col.
+layout(local_size_x=32) in;
+layout(buffer_reference,std430,buffer_reference_align=8) readonly buffer Packed { f16vec4 v[]; };
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Weights { float16_t v[]; };
+shared float16_t inputTile[6 * 18 * 64];
+void main(){
+    int width=a[0],height=a[1],lane=int(gl_LocalInvocationIndex);
+    int x=int(gl_WorkGroupID.x)*16, y=int(gl_WorkGroupID.y)*4;
+    for(int i=lane;i<6*18*16;i+=32){
+        int row=i/(18*16)-1, col=x+(i/16)%18-1;
+        int at=((y+row)*width+col)*16+i%16;
+        f16vec4 v=f16vec4(0.);
+        if(col>=0 && col<width && y%height+row>=0 && y%height+row<height)
+            v=Packed(ptr[0]).v[at];
+        [[unroll]]for(int j=0;j<4;j++)inputTile[i*4+j]=v[j];
+    }
+    barrier();
+    MD acc[4];
+    [[unroll]]for(int r=0;r<4;r++)acc[r]=MD(0.);
+    for(int t=0;t<36;t++){
+        MB w;
+        coopMatLoad(w,Weights(ptr[1]).v,t*256,16,gl_CooperativeMatrixLayoutRowMajor);
+        [[unroll]]for(int r=0;r<4;r++){
+            MA pixels;
+            int base=((t/12+r)*18+t/4%3)*64+(t%4)*16;
+            coopMatLoad(pixels,inputTile,base,64,gl_CooperativeMatrixLayoutRowMajor);
+            acc[r]=coopMatMulAdd(pixels,w,acc[r]);
+        }
+    }
+    int c=lane%4*2;
+    [[unroll]]for(int r=0;r<4;r++)[[unroll]]for(int j=0;j<2;j++){
+        int at=((y+r)*width+x+lane/4+j*8)*3;
+        [[unroll]]for(int v=0;v<2;v++)if(c+v<3){
+            float val=acc[r][4*j+v]+(ptr[2]!=0?float(Z[c+v]):0.);
+            D[at+c+v]=halfsafe(activate(val,a[2]));
+        }
+    }
+}

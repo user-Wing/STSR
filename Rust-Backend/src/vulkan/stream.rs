@@ -613,13 +613,13 @@ impl Compute {
                 .size(vk::WHOLE_SIZE);
             let (src, dst) = if release {
                 b = b
-                    .src_access_mask(A::SHADER_WRITE)
+                    .src_access_mask(A::SHADER_READ | A::SHADER_WRITE)
                     .src_queue_family_index(family)
                     .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL);
                 (S::COMPUTE_SHADER, S::BOTTOM_OF_PIPE)
             } else {
                 b = b
-                    .dst_access_mask(A::SHADER_WRITE)
+                    .dst_access_mask(A::SHADER_READ | A::SHADER_WRITE)
                     .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
                     .dst_queue_family_index(family);
                 (S::TOP_OF_PIPE, S::COMPUTE_SHADER)

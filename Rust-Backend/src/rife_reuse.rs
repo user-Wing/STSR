@@ -441,6 +441,25 @@ fn compound_midpoint(a: &[u16], b: &[u16], out: &mut [u16]) {
     }
 }
 
+// Follow brightness and chroma changes in the two input frames while
+// retaining the last inferred RIFE residual on stationary blocks.
+// Differences of rounded midpoints telescope without accumulating rounding.
+fn track_midpoint(a: &[u16], b: &[u16], prev: &mut [u16], x: &mut [u16], depth: u8) {
+    let pixels = x.len() / 3;
+    for plane in 0..3 {
+        let start = pixels * plane;
+        let range = start..start + pixels;
+        let lo = 16 << (depth - 8);
+        let hi = (if plane == 0 { 235 } else { 240 }) << (depth - 8);
+        let src = a[range.clone()].iter().zip(&b[range.clone()]);
+        for ((d, last), (&l, &r)) in x[range.clone()].iter_mut().zip(&mut prev[range]).zip(src) {
+            let base = ((u32::from(l) + u32::from(r) + (1 << (16 - depth))) >> (17 - depth)) as u16;
+            *d = (i32::from(*d) + i32::from(base) - i32::from(*last)).clamp(lo, hi) as u16;
+            *last = base;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn extract_patch(
     yuv: &[u16],
@@ -623,6 +642,23 @@ mod tests {
             assert_eq!(mark_dirty(&mut prev, left, right, 4, 4, 4, 1., None, &mut dirty),
                        (u64::from(expected), 1));
             assert_eq!(dirty[0], expected);
+        }
+    }
+
+    #[test]
+    fn tracking_midpoints_retains_the_residual_after_a_fade() {
+        for depth in [10, 12] {
+            let mut mid = [0; 3];
+            let mut x = [0; 3];
+            track_midpoint(&[24000; 3], &[24000; 3], &mut mid, &mut x, depth);
+            x[0] += 3;
+            x[1] -= 2;
+            let first = x;
+            for i in 1..101 {
+                track_midpoint(&[24000 + 13 * i; 3], &[24000 + 33 * i; 3], &mut mid, &mut x, depth);
+            }
+            track_midpoint(&[24000; 3], &[24000; 3], &mut mid, &mut x, depth);
+            assert_eq!(x, first);
         }
     }
 
@@ -1206,6 +1242,7 @@ pub fn run(opt: &Args, source: &crate::video::Source, overall: Instant) -> Resul
     let block = opt.rife_reuse_block as usize;
     let threshold = opt.rife_reuse_threshold;
     let inter = std::env::var_os("RIFE_COMBO_INTER").is_some();
+    let guard = !inter && std::env::var_os("RIFE_REUSE_GUARD").is_some();
     ensure!(!inter || (opt.rife_vk && opt.depth == 12), "RIFE inter requires Vulkan and C444p12");
     let shift = 16u32 - opt.depth as u32;
     ensure!((8..=16).contains(&opt.depth), "Invalid output depth");
@@ -1235,6 +1272,8 @@ pub fn run(opt: &Args, source: &crate::video::Source, overall: Instant) -> Resul
     times.decode_ms += t.elapsed().as_secs_f64() * 1000.;
 
     let mut x10 = vec![0u16; len];
+    let mut midpoint = (guard && (10..=12).contains(&opt.depth) && std::env::var_os("RIFE_REUSE_TRACK").is_some())
+        .then(|| vec![0u16; len]);
     let mut previous_motion = vec![false; nx * ny];
     let mut samples = scene_samples(&a16);
     let mut has_prev_x = false;
@@ -1311,6 +1350,11 @@ pub fn run(opt: &Args, source: &crate::video::Source, overall: Instant) -> Resul
         t = Instant::now();
         let sb = scene_samples(&b16);
         let cut = crate::scene_cut(&samples, &sb, opt.scene_threshold);
+        // Large displacements can leave the context of a local RIFE crop.
+        // Fall back to the full network without changing scene cut decisions.
+        let wide_motion = guard && samples.iter().zip(&sb)
+            .map(|(a, b)| (a - b) * (a - b)).sum::<f32>()
+            > samples.len() as f32 * crate::reuse::mse_limit(24.);
         samples = sb;
         times.analysis_ms += t.elapsed().as_secs_f64() * 1000.;
         if cut {
@@ -1336,6 +1380,9 @@ pub fn run(opt: &Args, source: &crate::video::Source, overall: Instant) -> Resul
         let (moving, total) = mark_dirty(
             &mut previous_motion, &a16, &b16, w, h, block, threshold, opt.rife_reuse_psnr, &mut dirty_blocks,
         );
+        if let Some(prev) = midpoint.as_mut() {
+            track_midpoint(&a16, &b16, prev, &mut x10, opt.depth);
+        }
         times.analysis_ms += t.elapsed().as_secs_f64() * 1000.;
         if !has_prev_x {
             counters.anchor_pairs += 1;
@@ -1376,7 +1423,11 @@ pub fn run(opt: &Args, source: &crate::video::Source, overall: Instant) -> Resul
             t = Instant::now();
             counters.dirty_blocks += moving;
             counters.total_blocks += total;
-            let rects = row_run_rects(&dirty_blocks, nx, ny, block, w, h);
+            let rects = if wide_motion {
+                vec![Rect { x: 0, y: 0, w, h }]
+            } else {
+                row_run_rects(&dirty_blocks, nx, ny, block, w, h)
+            };
             let regions: Vec<Region> = merge_rects(rects, halo, w, h, inter)
                 .into_iter()
                 .map(|r| if inter { inter_region(r, w, h, halo) } else { make_region(r, w, h, halo) })

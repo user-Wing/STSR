@@ -64,6 +64,11 @@ fn main() {
             .args(["--target-env=vulkan1.3", "-O", "shaders/direct.comp", "-o"])
             .arg(out.join("DIRECT.spv")).status().expect("glslc required");
         assert!(status.success(), "glslc failed: direct");
+        println!("cargo:rerun-if-changed=shaders/resident.comp");
+        let status = Command::new(&compiler)
+            .args(["--target-env=vulkan1.3", "-O", "shaders/resident.comp", "-o"])
+            .arg(out.join("RESIDENT.spv")).status().expect("glslc required");
+        assert!(status.success(), "glslc failed: resident");
     }
     println!("cargo:rerun-if-changed=shaders/warp.comp");
     let status = Command::new(&compiler)

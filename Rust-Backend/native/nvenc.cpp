@@ -8,8 +8,11 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <cerrno>
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_cuda.h>
 #include <libavutil/opt.h>
@@ -19,7 +22,7 @@ static_assert(LIBAVCODEC_VERSION_MAJOR == 63 && LIBAVUTIL_VERSION_MAJOR == 61);
 namespace {
 void check(int result, int line) {
     if (result) {
-        std::fprintf(stderr, "av1_nvenc bridge line %d: error %d\n",line,result);
+        std::fprintf(stderr, "NVENC bridge line %d: error %d\n",line,result);
         throw result;
     }
 }
@@ -45,8 +48,17 @@ struct Encoder {
     CUexternalMemory memory[2]{};
     CUdeviceptr input[2]{};
     uint64_t count=0;
+    AVFormatContext* mux=nullptr;
+    AVStream* stream=nullptr;
 
     ~Encoder() {
+        if(mux) {
+            if(mux->pb) {
+                av_freep(&mux->pb->buffer);
+                avio_context_free(&mux->pb);
+            }
+            avformat_free_context(mux);
+        }
         av_frame_free(&frame);
         av_packet_free(&packet);
         avcodec_free_context(&ctx);
@@ -92,8 +104,50 @@ struct Encoder {
         TRY(cuExternalMemoryGetMappedBuffer(&input[i],memory[i],&span));
     }
 
-    void start(int w, int h, int num, int den, int preset, int cq) {
-        const AVCodec* codec=avcodec_find_encoder_by_name("av1_nvenc");
+    // libavformat carries the encoder's packet timestamps, including reordered frames.
+    void start_mux() {
+        TRY(avformat_alloc_output_context2(&mux,nullptr,"nut",nullptr));
+        stream=avformat_new_stream(mux,nullptr);
+        TRY(!stream);
+        stream->time_base=ctx->time_base;
+        stream->avg_frame_rate=ctx->framerate;
+        TRY(avcodec_parameters_from_context(stream->codecpar,ctx));
+        stream->codecpar->format=AV_PIX_FMT_P010LE;
+        auto buffer=static_cast<uint8_t*>(av_malloc(65536));
+        TRY(!buffer);
+        mux->pb=avio_alloc_context(buffer,65536,1,nullptr,nullptr,
+            [](void*,const uint8_t* data,int size) -> int {
+                try {write_bytes(data,size);return size;} catch(...) {return AVERROR(EIO);}
+            },nullptr);
+        if(!mux->pb) { av_freep(&buffer); throw -1; }
+        mux->flags|=AVFMT_FLAG_CUSTOM_IO;
+        const int rc=avformat_write_header(mux,nullptr);
+        if(rc<0) TRY(rc);
+    }
+
+    void option(const char* arg) {
+        const char* sep=std::strchr(arg,'=');
+        if(!sep || sep==arg) {
+            fprintf(stderr,"NVENC invalid parameter: %s\n",arg);
+            throw -1;
+        }
+        std::string name(arg,sep);
+        const char* value=sep+1;
+        int rc=av_opt_set(ctx->priv_data,name.c_str(),value,0);
+        if(rc==AVERROR_OPTION_NOT_FOUND) rc=av_opt_set(ctx,name.c_str(),value,0);
+        if(rc<0) {
+            char reason[AV_ERROR_MAX_STRING_SIZE]{};
+            av_strerror(rc,reason,sizeof(reason));
+            fprintf(stderr,"NVENC -%s %s: %s\n",name.c_str(),value,reason);
+            throw rc;
+        }
+        fprintf(stderr,"NVENC -%s %s\n",name.c_str(),value);
+    }
+
+    void start(int w, int h, int num, int den, int preset, int cq, const char* const* args) {
+        const char* name=args?args[0]:"av1_nvenc";
+        TRY(!name || (strcmp(name,"av1_nvenc") && strcmp(name,"hevc_nvenc")));
+        const AVCodec* codec=avcodec_find_encoder_by_name(name);
         TRY(!codec);
         ctx=avcodec_alloc_context3(codec);
         packet=av_packet_alloc();
@@ -115,7 +169,26 @@ struct Encoder {
         ctx->color_range=AVCOL_RANGE_MPEG;
         ctx->chroma_sample_location=AVCHROMA_LOC_CENTER;
         ctx->bit_rate=0;
-        ctx->max_b_frames=0;
+        ctx->max_b_frames=args?-1:0;
+        if(args) {
+            fprintf(stderr,"FFmpeg %s CUDA P010 %dx%d %d/%d\n",name,w,h,num,den);
+            for(int i=1;args[i];++i) option(args[i]);
+            if(ctx->width!=w || ctx->height!=h || ctx->pix_fmt!=AV_PIX_FMT_CUDA)
+            {
+                fprintf(stderr,"NVENC options conflict with CUDA P010 frame layout\n");
+                throw -1;
+            }
+            ctx->flags|=AV_CODEC_FLAG_GLOBAL_HEADER;
+            const int rc=avcodec_open2(ctx,codec,nullptr);
+            if(rc<0) {
+                char reason[AV_ERROR_MAX_STRING_SIZE]{};
+                av_strerror(rc,reason,sizeof(reason));
+                fprintf(stderr,"%s avcodec_open2: %s\n",name,reason);
+                throw rc;
+            }
+            start_mux();
+            return;
+        }
         char speed[]={'p',char('0'+preset),0};
         TRY(av_opt_set(ctx->priv_data,"preset",speed,0));
         TRY(av_opt_set(ctx->priv_data,"rc","vbr",0));
@@ -150,17 +223,29 @@ struct Encoder {
             int rc=avcodec_receive_packet(ctx,packet);
             if(rc==(slot<0?AVERROR_EOF:AVERROR(EAGAIN))) break;
             TRY(rc);
-            write_bytes(&packet->size,4);
-            write_bytes(&packet->pts,8);
-            write_bytes(packet->data,packet->size);
+            if(mux) {
+                if(!packet->duration) packet->duration=1;
+                av_packet_rescale_ts(packet,ctx->time_base,stream->time_base);
+                packet->stream_index=stream->index;
+                TRY(av_write_frame(mux,packet));
+            } else {
+                write_bytes(&packet->size,4);
+                write_bytes(&packet->pts,8);
+                write_bytes(packet->data,packet->size);
+            }
             av_packet_unref(packet);
+        }
+        if(slot<0 && mux) {
+            TRY(av_write_trailer(mux));
+            avio_flush(mux->pb);
+            TRY(mux->pb->error);
         }
     }
 };
 }
 
-extern "C" __declspec(dllexport) void* open_encoder(ID3D12Device* gpu, ID3D12Resource** slots,
-                                                     int w,int h,int num,int den,int preset,int cq) {
+extern "C" __declspec(dllexport) void* open_encoder_ex(ID3D12Device* gpu, ID3D12Resource** slots,
+                                                     int w,int h,int num,int den,int preset,int cq,const char* const* args) {
     try {
         auto enc=std::make_unique<Encoder>();
         const LUID luid=gpu->GetAdapterLuid();
@@ -176,12 +261,12 @@ extern "C" __declspec(dllexport) void* open_encoder(ID3D12Device* gpu, ID3D12Res
                 enc->map_slot(i,share,desc.Width);
             }
         }
-        enc->start(w,h,num,den,preset,cq);
+        enc->start(w,h,num,den,preset,cq,args);
         return enc.release();
     } catch(...) {return nullptr;}
 }
-extern "C" __declspec(dllexport) void* open_vulkan_encoder(const uint8_t* luid, const HANDLE* handles,
-        const uint64_t* sizes, int w,int h,int num,int den,int preset,int cq) {
+extern "C" __declspec(dllexport) void* open_vulkan_encoder_ex(const uint8_t* luid, const HANDLE* handles,
+        const uint64_t* sizes, int w,int h,int num,int den,int preset,int cq,const char* const* args) {
     try {
         auto enc=std::make_unique<Encoder>();
         enc->init_device(luid);
@@ -197,7 +282,7 @@ extern "C" __declspec(dllexport) void* open_vulkan_encoder(const uint8_t* luid, 
                 enc->map_slot(i,share,bytes);
             }
         }
-        enc->start(w,h,num,den,preset,cq);
+        enc->start(w,h,num,den,preset,cq,args);
         return enc.release();
     } catch(...) {return nullptr;}
 }
@@ -207,4 +292,13 @@ extern "C" __declspec(dllexport) int send_frame(void* p,int slot) {
 }
 extern "C" __declspec(dllexport) void close_encoder(void* p) {
     delete static_cast<Encoder*>(p);
+}
+
+extern "C" __declspec(dllexport) void* open_encoder(ID3D12Device* gpu, ID3D12Resource** slots,
+        int w,int h,int num,int den,int preset,int cq) {
+    return open_encoder_ex(gpu,slots,w,h,num,den,preset,cq,nullptr);
+}
+extern "C" __declspec(dllexport) void* open_vulkan_encoder(const uint8_t* luid,const HANDLE* handles,
+        const uint64_t* sizes,int w,int h,int num,int den,int preset,int cq) {
+    return open_vulkan_encoder_ex(luid,handles,sizes,w,h,num,den,preset,cq,nullptr);
 }

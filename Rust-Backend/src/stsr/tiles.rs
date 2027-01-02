@@ -1,6 +1,6 @@
 //! Zero-motion STSR for models with fixed inference windows. Each reference
 //! includes the actual halo seen by its model, even where adjacent tiles overlap.
-use crate::reuse::{luma_block_error, mse_limit, refresh};
+pub(crate) use crate::reuse::tile_matches as reuse;
 use crate::graphs::reflect;
 use crate::video::{Decoder, Output, Source};
 use crate::{Args, Sr};
@@ -10,7 +10,7 @@ use std::{io, time::Instant};
 // Per axis: inference size and (origin, first retained pixel, exclusive end).
 pub(crate) type Grid = [(usize, Vec<(usize, usize, usize)>); 2];
 
-pub(super) fn extract(
+pub(crate) fn extract(
     input: &[u16],
     patch: &mut [u16],
     [w, h]: [usize; 2],
@@ -28,26 +28,6 @@ pub(super) fn extract(
             }
         }
     }
-}
-
-fn reuse(cur: &[u16], last: &[u16], w: usize, h: usize, threshold: f32) -> bool {
-    if last.is_empty() {
-        return false;
-    }
-    let limit = f64::from(mse_limit(threshold)) * 65472f64.powi(2);
-    for (a, b) in cur.chunks_exact(w * h).zip(last.chunks_exact(w * h)) {
-        for y in (0..h).step_by(32) {
-            for x in (0..w).step_by(32) {
-                let (mse, _) =
-                    luma_block_error(a, b, w, x, y, (x + 32).min(w), (y + 32).min(h), 0, 0).unwrap();
-                // Decode is 16-bit limited-range YUV. Compare in 10-bit code units.
-                if refresh(mse, 1, limit) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
 }
 
 pub(crate) fn run(

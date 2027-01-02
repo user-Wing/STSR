@@ -32,6 +32,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 mod temporal;
+mod history;
+mod bridge;
+mod fit;
+mod track;
+#[cfg(windows)]
+pub(crate) mod resident;
 
 pub(crate) mod backend;
 mod forecast;
@@ -263,6 +269,11 @@ struct ShotPlan {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Plan {
+    // Window-local references are only valid with the in-memory inputs.
+    #[serde(skip)]
+    bridge: Vec<Vec<Option<bridge::Pair>>>,
+    #[serde(skip)]
+    flow: Vec<Vec<Option<fit::Field>>>,
     version: u32,
     input: String,
     input_sha256: String,
@@ -582,7 +593,7 @@ fn greedy_merge(geometry: Geometry, mut rects: Vec<RectPlan>, w: u32, h: u32) ->
     rects
 }
 
-fn row_run_rects(geometry: Geometry, dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize, h: usize) -> Vec<RectPlan> {
+pub(crate) fn row_run_rects(geometry: Geometry, dirty: &[bool], nx: usize, ny: usize, block: usize, w: usize, h: usize) -> Vec<RectPlan> {
     let mut rects: Vec<RectPlan> = Vec::new();
     let mut open: HashMap<(usize, usize), usize> = HashMap::new();
     for sy in 0..ny {
@@ -1139,7 +1150,11 @@ fn causal_frame_plan(
             } else {
                 threshold
             };
-            let (mse0, mut residual) = luma_block_error(cur, prev, w, x0, y0, x1, y1, 0, 0).unwrap();
+            let start = y0 * w + x0;
+            let (sse, mut residual) = history::delta10(
+                &cur[start..], &prev[start..], w, x1 - x0, y1 - y0, u64::MAX,
+            );
+            let mse0 = sse as f64 / ((x1 - x0) * (y1 - y0)) as f64;
             let pin = psnr_from_mse(mse0);
             let (mut dx, mut dy) = (0, 0);
             // Even when zero-motion already clears the reuse gate, low-motion
@@ -2105,6 +2120,8 @@ fn build_plan(opt: &Args, source: &Source) -> Result<Plan> {
         groups.push(GroupPlan { start: *gs, end: *ge, frames: gf });
     }
     let plan = Plan {
+        bridge: Vec::new(),
+        flow: Vec::new(),
         version: PLAN_VERSION,
         input: input_path.to_string_lossy().into_owned(),
         input_sha256: input_sha,
@@ -2939,7 +2956,23 @@ fn build_window_plan(
     let ny = h.div_ceil(block);
     let (coarse, cw, ch) = make_coarse_sampled(luma, frames, w, h);
     let cuts_local = detect_cuts_coarse(&coarse, frames, cw, ch);
-    let carry_prev = opt.stsr_cross_window && prev_luma.is_some();
+    // Opt-in for the ordinary causal stream. Restart history at the first
+    // frame of each window so independently planned windows cannot drift.
+    let history_db = std::env::var("STSR_HISTORY_DB")
+        .ok()
+        .map(|s| s.parse::<f32>())
+        .transpose()?
+        .filter(|_| !opt.stsr_cross_reference && !opt.rife_combo && !opt.stsr_rife_inter);
+    ensure!(history_db.is_none_or(|db| (0.0..=80.0).contains(&db)), "Invalid STSR_HISTORY_DB");
+    if let Some(gap) = opt.stsr_bridge {
+        let history = match opt.stsr_fit.as_deref() {
+            Some("zoom") => 37.0,
+            Some("local") => 33.0,
+            _ => 44.0,
+        };
+        return bridge::plan(opt, source, luma, base, cuts_local, gap as usize, history_db.unwrap_or(history));
+    }
+    let carry_prev = opt.stsr_cross_window && prev_luma.is_some() && history_db.is_none();
     let parity_reference = parity_override.unwrap_or_else(|| {
         (opt.rife_combo && opt.stsr_rife_parity) || std::env::var_os("STSR_PARITY").is_some()
     });
@@ -3024,6 +3057,7 @@ fn build_window_plan(
             shot_is_drift(&adj)
         };
         if drift
+            && history_db.is_none()
             && !opt.stsr_no_reuse
             && !parity_reference
             && !opt.rife_combo
@@ -3320,8 +3354,14 @@ fn build_window_plan(
             if std::env::var_os("STSR_LOCAL_REFRESH").is_some() {
                 temporal::refresh_references(slots.iter_mut().rev().flatten(), nx, ny, block);
             }
+            let mut history = history::History::default();
             for fp in slots {
-                let fp = fp.context("Missing window causal frame plan")?;
+                let mut fp = fp.context("Missing window causal frame plan")?;
+                if let Some(db) = history_db.filter(|db| *db > 0.0 && !parity_reference) {
+                    let offset = (fp.index - base) * pixels;
+                    history.guard_stream(&mut fp, &luma[offset..offset + pixels], w, h,
+                        block, db, opt.sr_geometry)?;
+                }
                 dirty_pixels += fp.compute_pixels;
                 count_frames += 1;
                 frames_plan.push(fp);
@@ -3392,6 +3432,8 @@ fn finish_window_plan(
     let global_cuts: Vec<usize> = cuts_local.iter().map(|&c| base + c).collect();
     let group = GroupPlan { start: base, end: base + frames, frames: frames_plan };
     Ok(Plan {
+        bridge: Vec::new(),
+        flow: Vec::new(),
         version: PLAN_VERSION,
         input: opt.input.to_string_lossy().into_owned(),
         input_sha256: String::new(),
@@ -3769,6 +3811,8 @@ fn build_window_plan_gpu(
         frames: frames_plan,
     };
     Ok(Plan {
+        bridge: Vec::new(),
+        flow: Vec::new(),
         version: PLAN_VERSION,
         input: opt.input.to_string_lossy().into_owned(),
         input_sha256: String::new(),
@@ -3819,6 +3863,7 @@ struct PlannedWindow {
 }
 
 struct FinishedWindow {
+    tracking: Vec<Vec<u16>>,
     plan: Arc<Plan>,
     outputs: Vec<Option<Vec<u8>>>,
     hybrid_frames: HashSet<usize>,
@@ -4358,6 +4403,7 @@ fn run_realtime_orchestrator(
             live.add_queued(m);
             if out_tx
                 .send(Ok(FinishedWindow {
+                    tracking: Vec::new(),
                     plan,
                     outputs: window.outputs,
                     hybrid_frames: HashSet::new(),
@@ -4934,7 +4980,7 @@ fn run_windowed(
         && std::env::var_os("RIFE_COMBO_420").is_some();
     let compact420 = (matches!(model, Some(Model::Compact(_))) || vk_pack.is_some()) && source.left_420p10 && (!opt.rife_combo || combo420)
         && opt.stsr_hybrid_shader.is_none() && matches!(opt.stsr_decode.as_str(), "software" | "auto" | "d3d11va")
-        && (vk_pack.is_some() || std::env::var_os("STSR_NATIVE420").is_some() || combo420
+        && (vk_pack.is_some() || std::env::var_os("STSR_NATIVE420").is_some() || combo420 || opt.stsr_bridge.is_some()
             || opt.model.as_ref().and_then(|p| p.file_name()).is_some_and(|n| n.eq_ignore_ascii_case("MoeSR-50K.vksr")));
     let init_engine = || -> Result<Option<Box<dyn Engine>>> {
         let Some(path) = vk_pack else {
@@ -4952,16 +4998,38 @@ fn run_windowed(
     let native420 = compact420 || (opt.stsr_shader.is_some() && source.left_420p10
         && (!opt.rife_combo || combo420)
         && opt.stsr_hybrid_shader.is_none() && matches!(opt.stsr_decode.as_str(), "software" | "auto" | "d3d11va"));
+    let track_static = std::env::var_os("STSR_TRACK_STATIC").is_some();
+    if opt.stsr_bridge.is_some() {
+        ensure!(compact420 && !track_static && !opt.stsr_rife_inter && !opt.stsr_rife_parity
+            && std::env::var_os("STSR_DYNAMIC_THRESHOLD").is_none()
+            && std::env::var_os("STSR_THRESHOLD_SCHEDULE").is_none(),
+            "--stsr-bridge needs offline Compact SR with left 420p10 and fixed thresholds");
+    }
+    if track_static {
+        let history = std::env::var("STSR_HISTORY_DB").ok().and_then(|v| v.parse::<f32>().ok());
+        ensure!(
+            compact420 && !realtime && pace_fps == 0.0 && !opt.rife_combo
+                && !opt.stsr_cross_reference && !opt.stsr_rife_inter && !opt.stsr_rife_parity
+                && std::env::var_os("STSR_PARITY").is_none()
+                && std::env::var_os("STSR_CROSS_CUT_REUSE").is_none()
+                && std::env::var_os("STSR_SKIP_COPY").is_none()
+                && history.is_some_and(|db| db > 0.0 && db <= 80.0)
+                && std::env::var_os("STSR_NO_DC").is_some(),
+            "Static detail tracking requires native 420 offline causal windows with positive history and no DC"
+        );
+    }
     let p010_input = false; // Decoder normalizes STSR input to planar 10-bit.
     // D3D11 compute block analyser: decoded Y planes are uploaded to the GPU
     // planner; the CPU only receives per-block statistics instead of running
     // full-resolution MSE/motion/DC loops itself.
     #[cfg(windows)]
     let gpu_plan_enabled = native420
+        && opt.stsr_bridge.is_none()
         && opt.stsr_block <= 64
         && !opt.stsr_no_reuse
         && !opt.stsr_cross_reference
         && std::env::var_os("STSR_ADAPTIVE").is_none()
+        && std::env::var_os("STSR_HISTORY_DB").is_none()
         && std::env::var_os("STSR_CROSS_ALL").is_none()
         && std::env::var_os("STSR_CROSS_CUT_REUSE").is_none()
         && std::env::var("STSR_GPU_PLAN")
@@ -6021,6 +6089,15 @@ fn run_windowed(
                         group.frames.len() == done.outputs.len(),
                         "Window output length mismatch"
                     );
+                    if !plan.bridge.is_empty() {
+                        let (compute, io) = bridge::write_window(&plan, &done.tracking, done.outputs,
+                            opt.stsr_bridge_hold,
+                            |f| if opt.discard { Ok(()) } else { emit(&mut out, f) },
+                            |f| { let _ = outbuf_tx.try_send(f); })?;
+                        assemble += compute;
+                        write += io;
+                        continue;
+                    }
                     // Keep every independently computed frame that is named by
                     // an explicit tile reference or an affine warp. All outputs
                     // for this window already exist, so future references work.
@@ -6136,7 +6213,7 @@ fn run_windowed(
                                 .map(|t| t.w as u64 * t.h as u64)
                                 .sum::<u64>()
                                 == plan.width as u64 * plan.height as u64;
-                        if identity
+                        if identity && !track_static
                             && std::env::var_os("STSR_NO_IDENTITY").is_none()
                             && let Some(prev_arc) = prev_final.clone()
                         {
@@ -6218,7 +6295,7 @@ fn run_windowed(
                         }
                         let t = Instant::now();
                         if causal_only && deliver_tx.is_none() && fp.warp.is_none()
-                            && !fp.rects.is_empty() && !fp.tiles.is_empty()
+                            && (!fp.rects.is_empty() || (track_static && identity)) && !fp.tiles.is_empty()
                             && fp.compute_pixels < (pixels / 2) as u64
                             && fp.tiles.iter().all(|tile| tile.reference.is_none())
                             && let Some(previous) = prev_final.as_mut()
@@ -6226,9 +6303,12 @@ fn run_windowed(
                             recent_frames.clear();
                             prev2_final = None;
                             if let Some(prev) = Arc::get_mut(previous) {
-                                let mut patch = done.outputs[li].take().context("Missing patch output")?;
-                                update_causal_p010(prev, &mut patch, fp, plan.width, plan.height);
-                                let _ = outbuf_tx.try_send(patch);
+                                if !identity {
+                                    let mut patch = done.outputs[li].take().context("Missing patch output")?;
+                                    update_causal_p010(prev, &mut patch, fp, plan.width, plan.height);
+                                    let _ = outbuf_tx.try_send(patch);
+                                }
+                                track::update(prev, &done.tracking, li, fp, plan.width, plan.height);
                                 assemble += t.elapsed();
                                 let tw = Instant::now();
                                 if !opt.discard { emit(&mut out, prev)?; }
@@ -6419,6 +6499,7 @@ fn run_windowed(
                                 }
                             }
                         }
+                        track::update(&mut frame, &done.tracking, li, fp, plan.width, plan.height);
                         let assembly_elapsed = t.elapsed();
                         assemble += assembly_elapsed;
                         if pace_trace && assembly_elapsed > Duration::from_millis(10) {
@@ -6974,13 +7055,16 @@ fn run_windowed(
                         );
                     }
                 }
-                if native420 {
-                    for f in frames_in {
-                        if !f.is_empty() { let _ = frame_tx.try_send(f); }
-                    }
+                let tracking = if track_static || opt.stsr_bridge.is_some() {
+                    frames_in
                 } else {
-                    drop(frames_in);
-                }
+                    if native420 {
+                        for f in frames_in {
+                            if !f.is_empty() { let _ = frame_tx.try_send(f); }
+                        }
+                    }
+                    Vec::new()
+                };
                 let t_send = Instant::now();
                 if let Some(live) = live_buffer.as_ref() {
                     if !live.wait_for_room(m, planned.queue_limit) {
@@ -6990,6 +7074,7 @@ fn run_windowed(
                     live.add_queued(m);
                 }
                 let sent = out_tx.send(Ok(FinishedWindow {
+                    tracking,
                     plan: Arc::clone(plan),
                     outputs,
                     hybrid_frames,
@@ -7121,6 +7206,9 @@ fn run_windowed(
     if let Some(path) = &opt.stsr_report {
         let mut report = serde_json::json!({
             "mode": "stream_windows",
+            "bridge_gap": opt.stsr_bridge,
+            "bridge_hold": opt.stsr_bridge_hold,
+            "bridge_fit": opt.stsr_fit,
             "native420": native420,
             "input": opt.input.to_string_lossy(),
             "width": source.w,

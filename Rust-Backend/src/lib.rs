@@ -2,6 +2,7 @@
 
 mod compact;
 mod managed;
+mod rvh;
 pub mod sr_pack;
 #[cfg(windows)]
 mod sequence;
@@ -122,10 +123,16 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["preview_file","plain","tile","hdr_peak"])]
     #[cfg_attr(windows, arg(conflicts_with_all = ["p010","av1_nvenc"]))]
     y412: bool,
-    /// Send 10-bit P010 to FFmpeg av1_nvenc on GPU. Outputs IVF on stdout.
+    /// Direct P010 to NVENC. Legacy AV1 outputs IVF, --nvenc-codec selects NUT.
     #[cfg(windows)]
-    #[arg(long, requires = "nvenc_input", conflicts_with_all = ["p010","preview_file","plain","tile","lanczos"])]
+    #[arg(long, visible_alias = "nvenc-direct", requires = "nvenc_input", conflicts_with_all = ["p010","preview_file","plain","tile","lanczos"])]
     av1_nvenc: bool,
+    #[cfg(windows)]
+    #[arg(long, requires = "av1_nvenc", value_parser = ["av1_nvenc", "hevc_nvenc"])]
+    nvenc_codec: Option<String>,
+    #[cfg(windows)]
+    #[arg(long, requires = "nvenc_codec", value_name = "KEY=VALUE")]
+    nvenc_option: Vec<String>,
     #[cfg(windows)]
     #[arg(long, requires = "av1_nvenc", default_value_t=4, value_parser=clap::value_parser!(u8).range(1..=7))]
     nvenc_preset: u8,
@@ -151,16 +158,16 @@ pub struct Args {
     sr_geometry: stsr::backend::Geometry,
     /// Single-frame SR sparse texture reuse (precomputes a whole-clip plan first).
     #[arg(long, conflicts_with_all = ["sequence", "lanczos", "hdr_peak", "hdr_model"])]
-    #[cfg_attr(windows, arg(conflicts_with_all=["av1_nvenc","linalg"]))]
+    #[cfg_attr(windows, arg(conflicts_with="linalg"))]
     stsr: bool,
     /// Wrap windowed 2x P010 output in planar 10-bit Y4M for the desktop pipe.
     #[arg(long, requires_all = ["stsr","p010","stsr_stream_window"], conflicts_with_all = ["stsr_pace_fps","stsr_realtime","rife_combo","discard","stsr_plan_only"])]
     stsr_y4m: bool,
-    /// Reuse unchanged inference windows of a single-frame graph or Compact model (Y4M).
+    /// Reuse unchanged inference windows of a single-frame graph or Compact model (Y4M or direct NVENC).
     #[arg(long, value_name="INPUT_PSNR", requires="model", conflicts_with_all=[
         "stsr","rife","p010","hdr_model","hdr_peak","stsr_no_reuse"
     ])]
-    #[cfg_attr(windows, arg(conflicts_with_all=["av1_nvenc","y412","linalg"]))]
+    #[cfg_attr(windows, arg(conflicts_with_all=["y412","linalg"]))]
     stsr_tiles: Option<f32>,
     /// Leaf input-pixel decision block size for hierarchical motion/texture reuse.
     #[arg(long, default_value_t = 32)]
@@ -245,6 +252,18 @@ pub struct Args {
     /// lookahead thread while the GPU processes the previous window. 0 = whole-clip plan.
     #[arg(long, default_value_t = 0)]
     stsr_stream_window: usize,
+    /// Offline 2x Compact SR. Use model outputs on both sides of an intermediate frame.
+    #[arg(long, value_name="GAP", value_parser=clap::value_parser!(u8).range(2..=4),
+        requires_all=["stsr","model","stsr_stream_window"],
+        conflicts_with_all=["stsr_no_reuse","stsr_realtime","stsr_pace_fps","stsr_cross_reference","rife_combo","stsr_shader","stsr_hybrid_shader"])]
+    #[cfg_attr(windows, arg(conflicts_with="av1_nvenc"))]
+    stsr_bridge: Option<u8>,
+    /// Skip per-pixel correction when every cell selects the same computed frame.
+    #[arg(long, requires = "stsr_bridge")]
+    stsr_bridge_hold: bool,
+    /// Fit inclined edges and subpixel motion with local or two-stage scale estimation.
+    #[arg(long, value_parser = ["local", "zoom"], requires = "stsr_bridge", conflicts_with = "stsr_bridge_hold")]
+    stsr_fit: Option<String>,
     /// Optional smaller first window to expose the first plan sooner; later
     /// windows use --stsr-stream-window. 0 means same as stream window.
     #[arg(long, default_value_t = 0)]
@@ -303,7 +322,7 @@ impl Args {
         self.depth < 16 && self.precision != Precision::Fp32
     }
     fn temporal(&self) -> bool {
-        self.model.iter().chain(&self.rife).any(|p| ext(p) == "tvk")
+        self.model.iter().chain(&self.rife).any(|p| matches!(ext(p).as_str(), "tvk" | "rvh"))
     }
 
     fn validate(&self) -> Result<()> {
@@ -329,6 +348,13 @@ impl Args {
                 "Temporal graphs use --stsr without single-frame or RIFE planner flags");
             ensure!(!self.stsr_no_reuse || (self.stsr_base.is_none() && self.stsr_region.is_none()),
                 "Full inference cannot use a secondary model");
+        }
+        if let Some(db) = self.stsr_tiles {
+            ensure!((0.0..=80.0).contains(&db), "Invalid tile PSNR");
+        }
+        if self.direct() && self.stsr {
+            ensure!(self.temporal() && self.rife.is_none() && self.stsr_base.is_none()
+                && !self.stsr_no_reuse, "Direct window reuse requires standalone temporal SR without an auxiliary model");
         }
         ensure!(self.rife_reuse_psnr.is_none_or(|db| (0.0..=50.0).contains(&db)), "Invalid RIFE PSNR");
         ensure!((0.0..=100.0).contains(&self.stsr_threshold), "Invalid STSR threshold");
@@ -406,10 +432,19 @@ impl Args {
             );
             ensure!(self.scale == Some(2), "STSR requires --scale 2");
         }
+        if self.stsr_bridge.is_some() {
+            ensure!(self.stsr_stream_window > 0 && !self.temporal() && !self.direct(),
+                "--stsr-bridge requires offline Compact SR and a nonzero --stsr-stream-window");
+        }
         ensure!(!self.stsr_plan_only || self.stsr, "--stsr-plan-only requires --stsr");
         ensure!(!self.stsr_y4m || self.stsr_stream_window > 0, "Y4M requires windowed STSR");
         if self.stsr_stream_window > 0 {
-            ensure!(self.stsr, "--stsr-stream-window requires --stsr");
+            let resident = self.direct() && self.stsr_tiles.is_some();
+            ensure!(self.stsr || resident, "--stsr-stream-window requires --stsr or direct reuse");
+            if resident {
+                ensure!(self.stsr_motion_radius <= 64 && self.stsr_warp_interval >= 2
+                    && (0.0..=60.0).contains(&self.stsr_refresh_psnr), "Invalid STSR motion or refresh settings");
+            }
             ensure!(
                 (16..=256).contains(&self.stsr_stream_window),
                 "--stsr-stream-window must be 16..=256 frames"
@@ -859,6 +894,9 @@ fn run(opt: Args) -> Result<()> {
     opt.validate()?;
     let start = Instant::now();
     let source = Source::probe(&opt.input)?;
+    if let Some(path) = opt.model.as_deref().filter(|p| ext(p) == "rvh") {
+        return rvh::run(&opt, &source, path);
+    }
     if opt.decode_bench {
         let limit = opt.frames.unwrap_or(1200);
         let mut decoder = Decoder::start_420(&opt, &source)?;
@@ -929,6 +967,18 @@ fn run(opt: Args) -> Result<()> {
                     ensure!(opt.scale.is_none_or(|s| s == graph.scale()), "Unexpected Vulkan scale");
                     return report(graph.encode(&opt, &source)?, start);
                 }
+                "compact" if opt.stsr_tiles.is_some() => {
+                    let data = std::fs::read(model)?;
+                    let net = compact::Weights::parse(&data, opt.scale)?;
+                    if net.scale == 2 && matches!((net.channels, net.native), (64, 2 | 4) | (32, 2))
+                        && vulkan::stream::eligible(&opt, &source) && compact::verified(&data)
+                    {
+                        return report(vulkan::texture::TextureEngine::encode_compact(&net, &opt, &source)?, start);
+                    }
+                    let mut net = compact::Network::from_pack(&data, source.w, source.h, &opt)?;
+                    return report(net.encode(&opt, &source)?, start);
+                }
+                _ if opt.stsr_tiles.is_some() => bail!("Direct reuse needs a Vulkan SR model"),
                 "compact" if !vulkan::stream::eligible(&opt, &source)
                     || {
                         let data = std::fs::read(model)?;
@@ -1171,6 +1221,7 @@ fn cli(managed: bool) -> Result<()> {
             .mut_arg("hdr_model", |a| a.hide(true));
     }
     let mut matches = command.get_matches();
+    let default_refresh = matches.value_source("stsr_refresh_psnr") == Some(ValueSource::DefaultValue);
     let default_threshold = matches.value_source("stsr_threshold") == Some(ValueSource::DefaultValue);
     let mut opt = Args::from_arg_matches_mut(&mut matches)?;
     if managed {
@@ -1195,7 +1246,7 @@ fn cli(managed: bool) -> Result<()> {
                 opt.model = Some(root.join("Weights/Compact/MoeSR-50K.vksr"));
             } else if name == "anime4k-mode-a.glsl" && (opt.stsr || opt.direct()) {
                 let pack = root.join("shaders/Anime4K-A.a4kvk");
-                if opt.stsr {
+                if opt.stsr && !opt.direct() {
                     ensure!(opt.stsr_shader.is_none(), "Choose a single STSR shader");
                     opt.model = None;
                     opt.stsr_shader = Some(pack);
@@ -1224,14 +1275,28 @@ fn cli(managed: bool) -> Result<()> {
     if !opt.rife_combo && opt.rife.as_deref().is_some_and(|p| ext(p) == "rifevk") {
         opt.rife_vk = true;
     }
+    if opt.direct() && opt.stsr && !opt.temporal() && opt.model.is_some() {
+        ensure!(opt.stsr_shader.is_none()
+            && !opt.stsr_no_reuse && opt.stsr_plan_in.is_none() && opt.stsr_plan_out.is_none()
+            && !opt.stsr_plan_only && opt.rife.is_none(), "Direct SR uses an online window plan without a host plan file");
+        opt.stsr = false;
+        opt.stsr_tiles = Some(opt.stsr_threshold);
+    }
     if default_threshold && opt.temporal() {
-        opt.stsr_threshold = if opt.rife.is_some() {
+        opt.stsr_threshold = if opt.model.as_deref().is_some_and(|p| ext(p)=="rvh") {
+            46.
+        } else if opt.rife.is_some() {
             44.
         } else if opt.seed_no_base {
             55.
         } else {
             36.
         };
+    }
+    if opt.direct() && opt.stsr_tiles.is_some() {
+        if default_refresh { opt.stsr_refresh_psnr = 0.; }
+        if opt.stsr_stream_window == 0 { opt.stsr_stream_window = 48; }
+        opt.stsr_cross_window = true;
     }
     run(opt)
 }
@@ -1279,6 +1344,25 @@ mod temporal_args {
         assert!(parse(&["--stsr", "--rife", "gmfss.tvk"]).is_err());
         assert!(parse(&["--stsr", "--model", "other.compact"]).unwrap().validate().is_err());
         assert!(parse(&["--stsr", "--model", "seed.tvk"]).unwrap().validate().is_ok());
+    }
+
+    #[test]
+    fn bridge_is_explicit_and_offline() {
+        let args = ["enhance", "--input", "a", "--stsr", "--model", "b.compact",
+            "--p010", "--depth", "10", "--scale", "2", "--stsr-stream-window", "48"];
+        let parse = |flags: &[&str]| Args::try_parse_from(args.iter().chain(flags));
+        assert!(parse(&[]).unwrap().stsr_bridge.is_none());
+        assert!(parse(&["--stsr-bridge", "2"]).unwrap().validate().is_ok());
+        assert!(parse(&["--stsr-bridge", "3"]).unwrap().validate().is_ok());
+        assert!(parse(&["--stsr-bridge-hold"]).is_err());
+        assert!(parse(&["--stsr-bridge", "3", "--stsr-bridge-hold"]).unwrap().validate().is_ok());
+        assert!(parse(&["--stsr-bridge", "1"]).is_err());
+        assert!(parse(&["--stsr-bridge", "5"]).is_err());
+        assert!(parse(&["--stsr-bridge", "4", "--stsr-fit", "zoom"]).unwrap().validate().is_ok());
+        assert!(parse(&["--stsr-fit", "local"]).is_err());
+        assert!(parse(&["--stsr-bridge", "4", "--stsr-fit", "local", "--stsr-bridge-hold"]).is_err());
+        assert!(parse(&["--stsr-bridge", "2", "--stsr-no-reuse"]).is_err());
+        assert!(parse(&["--stsr-bridge", "2", "--stsr-realtime"]).is_err());
     }
 
     #[test]
